@@ -1,0 +1,18 @@
+# .NET build artifacts
+bin/
+obj/
+publish/
+dist/
+TestResults/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+.vscode/
+
+# Windows & macOS
+Thumbs.db
+Desktop.ini
+.DS_Store
+*.log

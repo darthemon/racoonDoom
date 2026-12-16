@@ -1,0 +1,73 @@
+name: Build & Publish Windows Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Run xUnit Tests
+        run: dotnet test RacoonDoom.sln -c Release --verbosity normal
+
+      - name: Publish Self-Contained Single-File (win-x64)
+        run: |
+          dotnet publish src/RacoonDoom.App/RacoonDoom.App.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:DebugType=None `
+            -p:DebugSymbols=false `
+            -o dist/publish
+
+      - name: Stage Portable & Installer Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist/package/scripts -Force | Out-Null
+          Copy-Item dist/publish/RacoonDoom.App.exe dist/package/RacoonDoom.App.exe
+          Copy-Item install.bat dist/package/install.bat
+          Copy-Item uninstall.bat dist/package/uninstall.bat
+          Copy-Item scripts/install.ps1 dist/package/scripts/install.ps1
+          Copy-Item scripts/uninstall.ps1 dist/package/scripts/uninstall.ps1
+          Copy-Item README.md dist/package/README.md
+          Compress-Archive -Path dist/package/* -DestinationPath dist/RacoonDoom-win-x64.zip -Force
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: RacoonDoom (너굴둠) ${{ github.ref_name }}
+          body: |
+            ## RacoonDoom (너굴둠) ${{ github.ref_name }}
+
+            > **"이 스포일러는 너굴둠이 처리했으니 안심하라구!"**
+            > 《어벤져스: 둠스데이》 스포일러를 카카오톡 PC, 디스코드, 브라우저 등 Windows 화면 전체에서 100% 로컬로 자동 차단합니다.
+
+            ### 간편 설치 방법 (.NET 별도 설치 불필요)
+            1. **PowerShell 한 줄 설치 (권장)**:
+               ```powershell
+               irm https://raw.githubusercontent.com/darthemon/racoonDoom/main/scripts/install.ps1 | iex
+               ```
+            2. **ZIP 패키지 설치**:
+               - 아래 `RacoonDoom-win-x64.zip` 다운로드 후 압축 해제
+               - `install.bat` 더블클릭(시작 메뉴·바탕화면 바로가기 자동 생성) 또는 `RacoonDoom.App.exe` 바로 실행
+          files: |
+            dist/RacoonDoom-win-x64.zip
+            dist/publish/RacoonDoom.App.exe

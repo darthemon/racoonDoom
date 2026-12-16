@@ -1,0 +1,26 @@
+name: CI Build & Test
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Restore & Build (Release)
+        run: dotnet build RacoonDoom.sln -c Release
+
+      - name: Run xUnit Tests
+        run: dotnet test RacoonDoom.sln -c Release --no-build --verbosity normal

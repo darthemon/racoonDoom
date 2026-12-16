@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="160" height="160" role="img" aria-label="너굴둠 (RacoonDoom) 마스코트">
+  <defs>
+    <linearGradient id="cloakGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#198754" />
+      <stop offset="55%" stop-color="#0F5132" />
+      <stop offset="100%" stop-color="#062818" />
+    </linearGradient>
+    <linearGradient id="cloakInner" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#04190F" />
+      <stop offset="100%" stop-color="#0A3622" />
+    </linearGradient>
+    <linearGradient id="steelGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#E2E8F0" />
+      <stop offset="45%" stop-color="#94A3B8" />
+      <stop offset="100%" stop-color="#475569" />
+    </linearGradient>
+    <linearGradient id="goldGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FDE68A" />
+      <stop offset="55%" stop-color="#D97706" />
+      <stop offset="100%" stop-color="#92400E" />
+    </linearGradient>
+    <radialGradient id="mysticGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#4ADE80" stop-opacity="0.85" />
+      <stop offset="60%" stop-color="#10B981" stop-opacity="0.35" />
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+
+  <!-- 신비한 에메랄드 아우라 -->
+  <circle cx="29" cy="60" r="22" fill="url(#mysticGlow)" />
+
+  <!-- 너굴맨 줄무늬 꼬리 -->
+  <g transform="translate(8,84) rotate(-18)">
+    <path d="M 38 30 C 14 26, 2 14, 6 4 C 10 -4, 24 0, 32 10 C 37 16, 42 22, 42 30 Z" fill="#64748B" stroke="#1E293B" stroke-width="2" />
+    <path d="M 10 4 C 13 9, 17 13, 21 15 L 15 19 C 10 15, 7 10, 6 5 Z" fill="#1E293B" />
+    <path d="M 19 8 C 23 13, 27 17, 30 20 L 24 24 C 20 20, 16 15, 14 11 Z" fill="#1E293B" />
+  </g>
+
+  <!-- 망토 뒷자락 및 몸통 (너굴맨 특유의 둥글둥글한 체형) -->
+  <path d="M 46 68 C 32 90, 26 125, 24 146 L 136 146 C 134 125, 128 90, 114 68 Z" fill="url(#cloakGrad)" stroke="#041D11" stroke-width="2.5" />
+  <!-- 둥근 너구리 배/아머 튜닉 -->
+  <path d="M 55 78 L 105 78 L 114 142 L 46 142 Z" fill="#0B3B24" stroke="#198754" stroke-width="1.5" />
+  <!-- 벨트 및 금장 버클 -->
+  <rect x="47" y="114" width="66" height="9" rx="3" fill="#1E293B" stroke="#475569" stroke-width="1.2" />
+  <rect x="73" y="112" width="14" height="13" rx="2.5" fill="url(#goldGrad)" stroke="#78350F" stroke-width="1.2" />
+
+  <!-- 후드 안쪽 귀 돌출 -->
+  <path d="M 46 38 C 39 20, 52 14, 62 28 Z" fill="url(#cloakGrad)" stroke="#041D11" stroke-width="2.2" />
+  <path d="M 114 38 C 121 20, 108 14, 98 28 Z" fill="url(#cloakGrad)" stroke="#041D11" stroke-width="2.2" />
+  <path d="M 49 34 C 46 25, 53 22, 58 29 Z" fill="#334155" />
+  <path d="M 111 34 C 114 25, 107 22, 102 29 Z" fill="#334155" />
+
+  <!-- 닥터 둠 에메랄드 후드 -->
+  <path d="M 40 76 C 32 45, 48 20, 80 20 C 112 20, 128 45, 120 76 C 112 86, 48 86, 40 76 Z" fill="url(#cloakGrad)" stroke="#041D11" stroke-width="2.5" />
+  <path d="M 48 73 C 43 49, 55 30, 80 30 C 105 30, 117 49, 112 73 Z" fill="url(#cloakInner)" />
+
+  <!-- 망토 금장 브로치 & 체인 -->
+  <path d="M 56 80 Q 80 94 104 80" fill="none" stroke="url(#goldGrad)" stroke-width="3" stroke-linecap="round" />
+  <circle cx="53" cy="79" r="6" fill="url(#goldGrad)" stroke="#78350F" stroke-width="1.5" />
+  <circle cx="107" cy="79" r="6" fill="url(#goldGrad)" stroke="#78350F" stroke-width="1.5" />
+
+  <!-- 너굴맨 왼팔 (위로 들어 "안심하라구!" 제스처 + 에메랄드 빛) -->
+  <path d="M 49 82 C 35 82, 29 73, 28 63" fill="none" stroke="#0F5132" stroke-width="13" stroke-linecap="round" />
+  <rect x="21" y="61" width="14" height="9" rx="3" fill="url(#steelGrad)" stroke="#334155" stroke-width="1.2" transform="rotate(-12 28 65)" />
+  <ellipse cx="27" cy="56" rx="8.5" ry="7" fill="#94A3B8" stroke="#1E293B" stroke-width="1.5" />
+  <ellipse cx="27" cy="56" rx="4.5" ry="3.5" fill="#4ADE80" opacity="0.85" />
+
+  <!-- 너굴맨 오른팔 (오픈 팜 정지/검열 포즈) -->
+  <path d="M 111 82 C 125 82, 131 73, 132 63" fill="none" stroke="#0F5132" stroke-width="13" stroke-linecap="round" />
+  <rect x="125" y="61" width="14" height="9" rx="3" fill="url(#steelGrad)" stroke="#334155" stroke-width="1.2" transform="rotate(12 132 65)" />
+  <ellipse cx="133" cy="55" rx="8.5" ry="7.5" fill="#CBD5E1" stroke="#1E293B" stroke-width="1.5" />
+  <circle cx="133" cy="56" r="3" fill="#334155" />
+
+  <!-- 너구리 볼털(좌우) -->
+  <ellipse cx="55" cy="60" rx="8" ry="6" fill="#CBD5E1" />
+  <ellipse cx="105" cy="60" rx="8" ry="6" fill="#CBD5E1" />
+
+  <!-- 닥터 둠 강철 마스크 -->
+  <path d="M 55 46 C 55 35, 105 35, 105 46 L 103 68 C 101 77, 91 83, 80 83 C 69 83, 59 77, 57 68 Z" fill="url(#steelGrad)" stroke="#1E293B" stroke-width="2" />
+  <!-- 이마 장갑 판 & 중앙 능선 -->
+  <path d="M 57 47 L 80 51 L 103 47" fill="none" stroke="#334155" stroke-width="1.8" />
+  <line x1="80" y1="38" x2="80" y2="57" stroke="#E2E8F0" stroke-width="1.5" opacity="0.7" />
+  <!-- 볼 리벳 -->
+  <circle cx="60" cy="64" r="1.6" fill="#334155" />
+  <circle cx="100" cy="64" r="1.6" fill="#334155" />
+
+  <!-- 너구리 다크 아이마스크 + 둠 눈 구멍 -->
+  <path d="M 59 51 L 76 54 L 74 60 L 60 58 Z" fill="#0F172A" />
+  <path d="M 101 51 L 84 54 L 86 60 L 100 58 Z" fill="#0F172A" />
+  <!-- 빛나는 눈 -->
+  <ellipse cx="68" cy="55.5" rx="3.8" ry="2.3" fill="#4ADE80" />
+  <ellipse cx="92" cy="55.5" rx="3.8" ry="2.3" fill="#4ADE80" />
+  <circle cx="68.5" cy="55.3" r="1.3" fill="#ECFDF5" />
+  <circle cx="91.5" cy="55.3" r="1.3" fill="#ECFDF5" />
+
+  <!-- 입 그릴 + 너구리 코 -->
+  <rect x="67" y="65" width="26" height="11" rx="3" fill="#64748B" stroke="#1E293B" stroke-width="1.3" />
+  <line x1="71" y1="66" x2="71" y2="75" stroke="#1E293B" stroke-width="1.6" />
+  <line x1="75.5" y1="66" x2="75.5" y2="75" stroke="#1E293B" stroke-width="1.6" />
+  <line x1="80" y1="66" x2="80" y2="75" stroke="#1E293B" stroke-width="1.6" />
+  <line x1="84.5" y1="66" x2="84.5" y2="75" stroke="#1E293B" stroke-width="1.6" />
+  <line x1="89" y1="66" x2="89" y2="75" stroke="#1E293B" stroke-width="1.6" />
+  <ellipse cx="80" cy="63.5" rx="4.2" ry="2.8" fill="#0F172A" />
+
+  <!-- 하단 두 발 -->
+  <ellipse cx="63" cy="145" rx="10" ry="5" fill="#334155" stroke="#0F172A" stroke-width="1.5" />
+  <ellipse cx="97" cy="145" rx="10" ry="5" fill="#334155" stroke="#0F172A" stroke-width="1.5" />
+</svg>
