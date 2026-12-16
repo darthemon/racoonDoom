@@ -39,6 +39,7 @@ public sealed class WindowsOcrScanner
         ScreenRect windowBounds,
         string processName,
         int maxDimension,
+        bool invertForDarkMode,
         CancellationToken cancellationToken)
     {
         List<TextFragment> results = [];
@@ -79,7 +80,7 @@ public sealed class WindowsOcrScanner
                 targetBitmap = scaledBitmap;
             }
 
-            using SoftwareBitmap softwareBitmap = ConvertToSoftwareBitmap(targetBitmap);
+            using SoftwareBitmap softwareBitmap = ConvertToSoftwareBitmap(targetBitmap, invertForDarkMode);
             OcrResult ocrResult = await engine.RecognizeAsync(softwareBitmap).AsTask(cancellationToken);
             if (ocrResult?.Lines is null)
             {
@@ -197,7 +198,7 @@ public sealed class WindowsOcrScanner
         }
     }
 
-    private static SoftwareBitmap ConvertToSoftwareBitmap(Drawing.Bitmap bitmap)
+    private static SoftwareBitmap ConvertToSoftwareBitmap(Drawing.Bitmap bitmap, bool invertForDarkMode)
     {
         int w = bitmap.Width;
         int h = bitmap.Height;
@@ -223,6 +224,17 @@ public sealed class WindowsOcrScanner
                 for (int y = 0; y < h; y++)
                 {
                     Marshal.Copy(data.Scan0 + (y * data.Stride), rented, y * rowBytes, rowBytes);
+                }
+            }
+
+            if (invertForDarkMode)
+            {
+                // 다크 모드(디스코드·카카오톡·브라우저 다크테마)에서 밝은 글씨/어두운 배경을 반전해 OCR 인식률 향상
+                for (int i = 0; i < tightByteCount; i += 4)
+                {
+                    rented[i] = (byte)(255 - rented[i]);         // B
+                    rented[i + 1] = (byte)(255 - rented[i + 1]); // G
+                    rented[i + 2] = (byte)(255 - rented[i + 2]); // R
                 }
             }
 

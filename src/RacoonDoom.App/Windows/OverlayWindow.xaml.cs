@@ -86,12 +86,11 @@ public partial class OverlayWindow : Window
         string signature = BuildRenderSignature(models);
         if (IsVisible && string.Equals(signature, _lastRenderSignature, StringComparison.Ordinal))
         {
+            EnsureTopmost();
             return;
         }
 
-        DpiScale dpi = VisualTreeHelper.GetDpi(this);
-        double scaleX = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
-        double scaleY = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
+        (double scaleX, double scaleY) = ResolveDpiScaleForCard(models[0].Match.Bounds);
 
         double vLeft = SystemParameters.VirtualScreenLeft;
         double vTop = SystemParameters.VirtualScreenTop;
@@ -171,9 +170,51 @@ public partial class OverlayWindow : Window
             Show();
         }
 
+        EnsureTopmost();
+
         if (!_hitTestTimer.IsEnabled)
         {
             _hitTestTimer.Start();
+        }
+    }
+
+    private (double ScaleX, double ScaleY) ResolveDpiScaleForCard(ScreenRect rect)
+    {
+        try
+        {
+            NativeMethods.POINT pt = new()
+            {
+                X = (int)Math.Round(rect.CenterX),
+                Y = (int)Math.Round(rect.CenterY)
+            };
+            IntPtr monitor = NativeMethods.MonitorFromPoint(pt, NativeMethods.MONITOR_DEFAULTTONEAREST);
+            if (monitor != IntPtr.Zero
+                && NativeMethods.GetDpiForMonitor(monitor, NativeMethods.MDT_EFFECTIVE_DPI, out uint dpiX, out uint dpiY) == 0
+                && dpiX > 0 && dpiY > 0)
+            {
+                return (dpiX / 96.0, dpiY / 96.0);
+            }
+        }
+        catch
+        {
+        }
+
+        DpiScale dpi = VisualTreeHelper.GetDpi(this);
+        return (dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0, dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0);
+    }
+
+    private void EnsureTopmost()
+    {
+        if (_hwnd != IntPtr.Zero)
+        {
+            NativeMethods.SetWindowPos(
+                _hwnd,
+                NativeMethods.HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
         }
     }
 

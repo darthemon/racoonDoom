@@ -9,10 +9,24 @@ public static partial class TextNormalizer
 {
     private static readonly Regex HangulInterSpaceRegex = CreateHangulInterSpaceRegex();
     private static readonly Regex MultiWhitespaceRegex = CreateMultiWhitespaceRegex();
+    private static readonly Regex ZeroWidthRegex = CreateZeroWidthRegex();
     private static readonly Regex[] ExclusionRegexes = BuildExclusionRegexes();
 
     /// <summary>
-    /// 비교용 정규화 문자열을 생성합니다 (앞뒤 공백 제거, 연속 공백 단일화, 소문자 변환).
+    /// 스포일러 우회용 보이지 않는 제로폭 문자(\u200B 등)를 제거합니다.
+    /// </summary>
+    public static string StripZeroWidthChars(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return string.Empty;
+        }
+
+        return ZeroWidthRegex.Replace(text, string.Empty);
+    }
+
+    /// <summary>
+    /// 비교용 정규화 문자열을 생성합니다 (제로폭 문자 제거, 앞뒤 공백 제거, 연속 공백 단일화, 소문자 변환).
     /// </summary>
     public static string NormalizeForComparison(string? text)
     {
@@ -21,7 +35,8 @@ public static partial class TextNormalizer
             return string.Empty;
         }
 
-        string collapsed = MultiWhitespaceRegex.Replace(text.Trim(), " ");
+        string clean = StripZeroWidthChars(text);
+        string collapsed = MultiWhitespaceRegex.Replace(clean.Trim(), " ");
         return collapsed.ToLowerInvariant();
     }
 
@@ -36,7 +51,7 @@ public static partial class TextNormalizer
             return string.Empty;
         }
 
-        return HangulInterSpaceRegex.Replace(text, string.Empty);
+        return HangulInterSpaceRegex.Replace(StripZeroWidthChars(text), string.Empty);
     }
 
     /// <summary>
@@ -49,7 +64,7 @@ public static partial class TextNormalizer
             return string.Empty;
         }
 
-        string result = text;
+        string result = StripZeroWidthChars(text);
         foreach (Regex regex in ExclusionRegexes)
         {
             result = regex.Replace(result, " ");
@@ -104,4 +119,7 @@ public static partial class TextNormalizer
 
     [GeneratedRegex(@"\s+", RegexOptions.Compiled)]
     private static partial Regex CreateMultiWhitespaceRegex();
+
+    [GeneratedRegex(@"[\u200B\u200C\u200D\uFEFF\u00AD\u2060]", RegexOptions.Compiled)]
+    private static partial Regex CreateZeroWidthRegex();
 }

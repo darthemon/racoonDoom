@@ -12,10 +12,32 @@ public sealed record WindowInfo(
     bool IsSelfTestWindow);
 
 /// <summary>
-/// SetWinEventHook 기반 활성 창 포커스·이동·스크롤·텍스트 변경 감지기.
+/// SetWinEventHook 기반 활성 창 포커스·이동·스크롤 감지기.
+/// Caps Lock OSD, 볼륨 HUD, IME 팝업 등 일시적 오버레이 창이 포커스 이벤트를 발생시켜도
+/// 보호 중인 대상 창을 놓치지 않고 유지합니다.
 /// </summary>
 public sealed class ActiveWindowTracker : IDisposable
 {
+    private static readonly HashSet<string> TransientOsdProcesses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "TextInputHost",
+        "ShellExperienceHost",
+        "SearchHost",
+        "StartMenuExperienceHost",
+        "LockApp",
+        "LogiOverlay",
+        "logioptionsplus_agent",
+        "ScreenClippingHost",
+        "SnippingTool",
+        "LenovoUtility",
+        "LGEOSD",
+        "SamsungOSD",
+        "AsusOSD",
+        "HControl",
+        "FnKey",
+        "OSD"
+    };
+
     private readonly WindowCaptureService _captureService;
     private readonly uint _ownProcessId;
     private readonly List<IntPtr> _hooks = [];
@@ -62,6 +84,27 @@ public sealed class ActiveWindowTracker : IDisposable
     {
         IntPtr fg = NativeMethods.GetForegroundWindow();
         HandleForegroundCandidate(fg);
+    }
+
+    /// <summary>
+    /// 현재 포그라운드 창과 내부 추적 상태를 동기화합니다(일시적 OSD 팝업 무시 + 놓친 포커스 복구).
+    /// </summary>
+    public WindowInfo? EnsureSyncedWithForeground()
+    {
+        IntPtr fg = NativeMethods.GetForegroundWindow();
+        if (fg != IntPtr.Zero && (_currentTarget is null || _currentTarget.Hwnd != fg))
+        {
+            HandleForegroundCandidate(fg);
+        }
+
+        WindowInfo? refreshed = RefreshCurrentTargetBounds();
+        if (refreshed is null && fg != IntPtr.Zero)
+        {
+            HandleForegroundCandidate(fg);
+            refreshed = _currentTarget;
+        }
+
+        return refreshed;
     }
 
     public WindowInfo? RefreshCurrentTargetBounds()
@@ -179,6 +222,12 @@ public sealed class ActiveWindowTracker : IDisposable
             return;
         }
 
+        if (!isSelfTest && IsTransientOrOverlayWindow(hwnd, processName, bounds))
+        {
+            // Caps Lock OSD, IME 팝업, 작은 플로팅 유틸리티 창 때문에 기존 오버레이가 꺼지지 않도록 무시
+            return;
+        }
+
         string title = NativeMethods.ReadWindowTitle(hwnd);
         WindowInfo info = new(hwnd, processName, title, bounds, isSelfTest);
 
@@ -196,6 +245,33 @@ public sealed class ActiveWindowTracker : IDisposable
         {
             TargetContentPossiblyChanged?.Invoke(info);
         }
+    }
+
+    private static bool IsTransientOrOverlayWindow(IntPtr hwnd, string processName, ScreenRect bounds)
+    {
+        if (bounds.Width < 140 || bounds.Height < 90)
+        {
+            return true;
+        }
+
+        if (TransientOsdProcesses.Contains(processName))
+        {
+            return true;
+        }
+
+        try
+        {
+            int exStyle = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE).ToInt32();
+            if ((exStyle & NativeMethods.WS_EX_NOACTIVATE) != 0 || (exStyle & NativeMethods.WS_EX_TOOLWINDOW) != 0)
+            {
+                return true;
+            }
+        }
+        catch
+        {
+        }
+
+        return false;
     }
 
     private string ResolveProcessName(uint pid)

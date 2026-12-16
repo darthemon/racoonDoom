@@ -9,6 +9,8 @@ using DrawingImaging = System.Drawing.Imaging;
 
 namespace RacoonDoom.App.Services;
 
+public readonly record struct ThumbnailProbe(ulong Hash, double DiffRatio, double AverageLuminance);
+
 /// <summary>
 /// Windows 공식 API(DwmGetWindowAttribute, PrintWindow, CopyFromScreen, StretchBlt) 기반 활성 창 캡처 서비스.
 /// </summary>
@@ -16,8 +18,13 @@ public sealed class WindowCaptureService : IDisposable
 {
     private const int ThumbWidth = 64;
     private const int ThumbHeight = 48;
+    private const int ThumbSampleCount = ThumbWidth * ThumbHeight;
     private readonly Drawing.Bitmap _thumbBitmap = new(ThumbWidth, ThumbHeight, DrawingImaging.PixelFormat.Format32bppPArgb);
+    private readonly byte[] _prevLumaSamples = new byte[ThumbSampleCount];
+    private readonly byte[] _currLumaSamples = new byte[ThumbSampleCount];
     private readonly object _thumbLock = new();
+    private IntPtr _prevSampleHwnd;
+    private bool _hasPrevSamples;
     private bool _disposed;
     public ScreenRect GetWindowBounds(IntPtr hwnd)
     {
@@ -192,26 +199,26 @@ public sealed class WindowCaptureService : IDisposable
     }
 
     /// <summary>
-    /// 힙 할당 및 PrintWindow GPU 정지 없이 64x48 화면 썸네일 해시를 0.5ms 미만으로 계산합니다.
+    /// 힙 할당 및 PrintWindow GPU 정지 없이 64x48 화면 썸네일 해시·변화 비율·평균 휘도를 0.5ms 미만으로 계산합니다.
     /// </summary>
-    public ulong ComputeScreenThumbnailHash(ScreenRect bounds)
+    public ThumbnailProbe ComputeScreenThumbnailProbe(IntPtr hwnd, ScreenRect bounds)
     {
         if (_disposed || bounds.IsEmpty || bounds.Width < 32 || bounds.Height < 32)
         {
-            return 0;
+            return default;
         }
 
         lock (_thumbLock)
         {
             if (_disposed)
             {
-                return 0;
+                return default;
             }
 
             IntPtr screenDc = NativeMethods.GetDC(IntPtr.Zero);
             if (screenDc == IntPtr.Zero)
             {
-                return 0;
+                return default;
             }
 
             try
@@ -237,7 +244,7 @@ public sealed class WindowCaptureService : IDisposable
 
                         if (!ok)
                         {
-                            return 0;
+                            return default;
                         }
                     }
                     finally
@@ -246,16 +253,75 @@ public sealed class WindowCaptureService : IDisposable
                     }
                 }
 
-                return ComputeFastFrameHash(_thumbBitmap);
+                return AnalyzeThumbnailBitmap(hwnd);
             }
             catch
             {
-                return 0;
+                return default;
             }
             finally
             {
                 NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
             }
+        }
+    }
+
+    public ulong ComputeScreenThumbnailHash(ScreenRect bounds)
+        => ComputeScreenThumbnailProbe(IntPtr.Zero, bounds).Hash;
+
+    private ThumbnailProbe AnalyzeThumbnailBitmap(IntPtr hwnd)
+    {
+        DrawingImaging.BitmapData data = _thumbBitmap.LockBits(
+            new Drawing.Rectangle(0, 0, ThumbWidth, ThumbHeight),
+            DrawingImaging.ImageLockMode.ReadOnly,
+            DrawingImaging.PixelFormat.Format32bppPArgb);
+
+        try
+        {
+            ulong hash = 14695981039346656037UL;
+            const ulong prime = 1099511628211UL;
+            long lumaSum = 0;
+            int changedCells = 0;
+            bool sameHwnd = _hasPrevSamples && hwnd != IntPtr.Zero && _prevSampleHwnd == hwnd;
+
+            int idx = 0;
+            for (int y = 0; y < ThumbHeight; y++)
+            {
+                nint rowPtr = data.Scan0 + (y * data.Stride);
+                for (int x = 0; x < ThumbWidth; x++)
+                {
+                    int pixel = Marshal.ReadInt32(rowPtr, x * 4);
+                    uint quantized = (uint)(pixel & 0x00F0F0F0);
+                    hash ^= quantized;
+                    hash *= prime;
+
+                    int r = (pixel >> 16) & 0xFF;
+                    int g = (pixel >> 8) & 0xFF;
+                    int b = pixel & 0xFF;
+                    byte luma = (byte)(((r * 77) + (g * 150) + (b * 29)) >> 8);
+                    _currLumaSamples[idx] = luma;
+                    lumaSum += luma;
+
+                    if (sameHwnd && Math.Abs(luma - _prevLumaSamples[idx]) >= 14)
+                    {
+                        changedCells++;
+                    }
+
+                    idx++;
+                }
+            }
+
+            Buffer.BlockCopy(_currLumaSamples, 0, _prevLumaSamples, 0, ThumbSampleCount);
+            _prevSampleHwnd = hwnd;
+            _hasPrevSamples = true;
+
+            double diffRatio = sameHwnd ? (double)changedCells / ThumbSampleCount : 1.0;
+            double avgLuminance = (double)lumaSum / ThumbSampleCount;
+            return new ThumbnailProbe(hash, diffRatio, avgLuminance);
+        }
+        finally
+        {
+            _thumbBitmap.UnlockBits(data);
         }
     }
 

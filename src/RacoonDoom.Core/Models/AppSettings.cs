@@ -80,9 +80,9 @@ public sealed class AppSettings
 
     public int GetEffectiveOcrMaxDimension() => PerformanceProfile switch
     {
-        PerformanceProfile.Eco => 1024,
-        PerformanceProfile.Fast => 1600,
-        _ => 1280
+        PerformanceProfile.Eco => 1440,
+        PerformanceProfile.Fast => 2560,
+        _ => 1920
     };
 
     /// <summary>

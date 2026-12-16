@@ -9,13 +9,14 @@ namespace RacoonDoom.App.Services;
 
 /// <summary>
 /// 1차 텍스트 및 좌표 추출 엔진: Windows UI Automation(UIA) 기반.
+/// 화면 밖 서브트리 즉시 가지치기 및 Document/List 우선 탐색으로 브라우저·디스코드 본문을 누락 없이 추출합니다.
 /// </summary>
 public sealed class UiaTextScanner
 {
-    private const int MaxDepth = 15;
-    private const int MaxNodes = 350;
-    private const int MaxTextLinesPerControl = 45;
-    private const long TimeBudgetMs = 120;
+    private const int MaxDepth = 26;
+    private const int MaxNodes = 650;
+    private const int MaxTextLinesPerControl = 60;
+    private const long TimeBudgetMs = 160;
 
     public Task<IReadOnlyList<TextFragment>> ScanAsync(
         IntPtr hwnd,
@@ -30,6 +31,8 @@ public sealed class UiaTextScanner
             {
                 return fragments;
             }
+
+            ScreenRect visibleBounds = windowBounds.Inflate(24, 24);
 
             try
             {
@@ -77,7 +80,22 @@ public sealed class UiaTextScanner
                         continue;
                     }
 
-                    ScreenRect elemRect = ConvertAndClamp(rawRect, windowBounds);
+                    bool hasValidRawBounds = !rawRect.IsEmpty
+                                             && !double.IsInfinity(rawRect.Width)
+                                             && !double.IsInfinity(rawRect.Height)
+                                             && rawRect.Width >= 4
+                                             && rawRect.Height >= 4;
+
+                    ScreenRect elemRect = hasValidRawBounds
+                        ? ConvertAndClamp(rawRect, windowBounds)
+                        : default;
+
+                    if (hasValidRawBounds && ConvertAndClamp(rawRect, visibleBounds).IsEmpty)
+                    {
+                        // 뷰포트 완전히 밖(스크롤 위/아래)의 서브트리는 탐색 예산 낭비 방지를 위해 즉시 건너뜀
+                        continue;
+                    }
+
                     if (!elemRect.IsEmpty)
                     {
                         bool isOversizedContainer = elemRect.Area > (windowBounds.Area * 0.65) && elemRect.Height > 420;
@@ -106,27 +124,53 @@ public sealed class UiaTextScanner
                     try
                     {
                         AutomationElement? child = walker.GetFirstChild(element);
-                        List<AutomationElement> children = [];
-                        while (child is not null && children.Count < 120)
+                        List<AutomationElement> normalChildren = [];
+                        List<AutomationElement> priorityChildren = [];
+                        int childCount = 0;
+
+                        while (child is not null && childCount < 160)
                         {
-                            children.Add(child);
+                            childCount++;
+                            bool isPriority = false;
+                            try
+                            {
+                                ControlType ct = child.Current.ControlType;
+                                isPriority = ct == ControlType.Document || ct == ControlType.List;
+                            }
+                            catch
+                            {
+                            }
+
+                            if (isPriority)
+                            {
+                                priorityChildren.Add(child);
+                            }
+                            else
+                            {
+                                normalChildren.Add(child);
+                            }
+
                             child = walker.GetNextSibling(child);
                         }
 
-                        for (int i = children.Count - 1; i >= 0; i--)
+                        // 일반 자식(툴바 등)을 먼저 넣고 Document/List 자식을 나중에 푸시해 스택 상단에서 먼저 탐색
+                        for (int i = normalChildren.Count - 1; i >= 0; i--)
                         {
-                            stack.Push((children[i], depth + 1));
+                            stack.Push((normalChildren[i], depth + 1));
+                        }
+
+                        for (int i = priorityChildren.Count - 1; i >= 0; i--)
+                        {
+                            stack.Push((priorityChildren[i], depth + 1));
                         }
                     }
                     catch (Exception ex) when (ex is ElementNotAvailableException or COMException or InvalidOperationException)
                     {
-                        // 대상 앱이 UI 트리를 변경한 경우 안전하게 건너뜀
                     }
                 }
             }
             catch (Exception ex) when (ex is ElementNotAvailableException or COMException or InvalidOperationException)
             {
-                // 창이 닫혔거나 접근할 수 없는 경우 빈 목록 반환
             }
 
             return fragments;
@@ -187,10 +231,16 @@ public sealed class UiaTextScanner
                 return;
             }
 
-            TextPatternRange[] visibleRanges = textPattern.GetVisibleRanges();
+            TextPatternRange[]? visibleRanges = textPattern.GetVisibleRanges();
             if (visibleRanges is null || visibleRanges.Length == 0)
             {
-                return;
+                TextPatternRange? docRange = textPattern.DocumentRange;
+                if (docRange is null)
+                {
+                    return;
+                }
+
+                visibleRanges = [docRange];
             }
 
             int lineCount = 0;

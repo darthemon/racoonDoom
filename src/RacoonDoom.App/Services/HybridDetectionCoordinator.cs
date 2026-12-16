@@ -23,7 +23,7 @@ public sealed record ScanStatusInfo(
 
 /// <summary>
 /// UIA(1차) + Windows 로컬 OCR(2차 폴백/보완) 하이브리드 감지 오케스트레이터.
-/// 무할당 썸네일 해시와 선택적 타이머로 유휴 시 CPU/메모리 점유를 최소화합니다.
+/// 포커스 자가 동기화, UIA/OCR 해시 분리 및 쿨다운 재시도로 오버레이 꺼짐과 텍스트 누락을 방지합니다.
 /// </summary>
 public sealed class HybridDetectionCoordinator : IDisposable
 {
@@ -40,10 +40,18 @@ public sealed class HybridDetectionCoordinator : IDisposable
 
     private AppSettings _settings;
     private CancellationTokenSource? _scanCts;
+
     private ulong _lastThumbHash;
+    private ulong _lastOcrThumbHash;
     private ScreenRect _lastScannedBounds;
     private IntPtr _lastScannedHwnd;
+    private IntPtr _lastOcrHwnd;
+    private ScreenRect _lastOcrBounds;
+    private string _lastUiaSignature = string.Empty;
     private DateTimeOffset _lastOcrRunUtc = DateTimeOffset.MinValue;
+    private bool _pendingOcrRetry;
+    private IReadOnlyList<TextFragment> _cachedOcrFragments = [];
+
     private string _lastPublishedSignature = string.Empty;
     private bool _disposed;
 
@@ -124,14 +132,14 @@ public sealed class HybridDetectionCoordinator : IDisposable
             _dirtyCheckTimer.Start();
         }
 
-        _lastThumbHash = 0;
+        ResetDirtyTracking();
         ScheduleDebouncedScan(immediate: true);
     }
 
     public void DismissMatch(SpoilerMatch match)
     {
         _dismissals.Dismiss(match);
-        _lastThumbHash = 0;
+        ResetDirtyTracking();
         _lastPublishedSignature = string.Empty;
         ScheduleDebouncedScan(immediate: true);
     }
@@ -139,14 +147,14 @@ public sealed class HybridDetectionCoordinator : IDisposable
     public void RehideAllDismissed()
     {
         _dismissals.ClearAll();
-        _lastThumbHash = 0;
+        ResetDirtyTracking();
         _lastPublishedSignature = string.Empty;
         ScheduleDebouncedScan(immediate: true);
     }
 
     public void TriggerImmediateScan()
     {
-        _lastThumbHash = 0;
+        ResetDirtyTracking();
         _lastPublishedSignature = string.Empty;
         ScheduleDebouncedScan(immediate: true);
     }
@@ -154,7 +162,8 @@ public sealed class HybridDetectionCoordinator : IDisposable
     private void OnTargetWindowChanged(WindowInfo? target)
     {
         CancelInFlightScan();
-        _lastThumbHash = 0;
+        ResetDirtyTracking();
+        _cachedOcrFragments = [];
 
         if (!_settings.ProtectionEnabled || target is null || !IsWindowTargeted(target))
         {
@@ -173,6 +182,7 @@ public sealed class HybridDetectionCoordinator : IDisposable
         }
 
         _lastThumbHash = 0;
+        _lastOcrThumbHash = 0;
         ScheduleDebouncedScan(immediate: false);
     }
 
@@ -187,15 +197,16 @@ public sealed class HybridDetectionCoordinator : IDisposable
         ScheduleDebouncedScan(immediate: false);
     }
 
-    private void ScheduleDebouncedScan(bool immediate)
+    private void ScheduleDebouncedScan(bool immediate, int? customDelayMs = null)
     {
         if (_disposed)
         {
             return;
         }
 
+        int delay = customDelayMs ?? (immediate ? 40 : _settings.GetEffectiveDebounceMs());
         _debounceTimer.Stop();
-        _debounceTimer.Interval = TimeSpan.FromMilliseconds(immediate ? 40 : _settings.GetEffectiveDebounceMs());
+        _debounceTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(30, delay));
         _debounceTimer.Start();
     }
 
@@ -206,7 +217,7 @@ public sealed class HybridDetectionCoordinator : IDisposable
             return;
         }
 
-        WindowInfo? target = _tracker.RefreshCurrentTargetBounds() ?? _tracker.CurrentTarget;
+        WindowInfo? target = _tracker.EnsureSyncedWithForeground();
         if (!_settings.ProtectionEnabled || target is null || !IsWindowTargeted(target))
         {
             PublishClearedStatus(target);
@@ -228,57 +239,103 @@ public sealed class HybridDetectionCoordinator : IDisposable
             AppSettings snapshot = _settings.Clone();
             bool isOcrPrimary = AppSettings.IsOcrPrimaryProcess(target.ProcessName);
             ScreenRect capturedBounds = target.Bounds;
-            ulong currentThumbHash = 0;
 
-            // 1. 주기 폴링(forceScan == false) 시 0할당 64x48 썸네일 해시로 화면 변화가 없으면 UIA/OCR 전체 건너뜀
-            currentThumbHash = _captureService.ComputeScreenThumbnailHash(target.Bounds);
+            // 1. 0할당 64x48 화면 썸네일 프로브 (변화 비율 + 다크모드 휘도 측정)
+            ThumbnailProbe probe = _captureService.ComputeScreenThumbnailProbe(target.Hwnd, target.Bounds);
             if (!forceScan
-                && currentThumbHash != 0
+                && !_pendingOcrRetry
+                && probe.Hash != 0
                 && target.Hwnd == _lastScannedHwnd
                 && target.Bounds.Equals(_lastScannedBounds)
-                && currentThumbHash == _lastThumbHash)
+                && probe.Hash == _lastThumbHash)
             {
                 return;
             }
 
-            // 2. UIA 1차 스캔 (일반 앱은 주기 폴링 시 캡처 없이 UIA만 수행)
+            // 2. UIA 1차 스캔
             IReadOnlyList<TextFragment> uiaFragments = await _uiaScanner.ScanAsync(
                 target.Hwnd,
                 target.Bounds,
                 target.ProcessName,
                 ct);
 
+            string uiaSignature = BuildUiaSignature(uiaFragments);
+            bool uiaChanged = !string.Equals(uiaSignature, _lastUiaSignature, StringComparison.Ordinal);
+
             List<TextFragment> allFragments = [.. uiaFragments];
             string engineLabel = "UIA";
 
-            bool ocrCooldownElapsed = (DateTimeOffset.UtcNow - _lastOcrRunUtc).TotalMilliseconds >= snapshot.GetEffectivePollIntervalMs();
-            bool shouldRunOcr = snapshot.EnableOcrFallback
-                                && _ocrScanner.IsAvailable
-                                && !target.IsSelfTestWindow
-                                && ocrCooldownElapsed
-                                && (isOcrPrimary || (uiaFragments.Count == 0 && forceScan));
+            // 3. OCR 보완/폴백 조건:
+            //    - 카카오톡: 화면 변화 또는 강제 스캔 시 항상 OCR 수행
+            //    - 브라우저·디스코드 등: UIA가 빈약하거나(<8), UIA 내용이 바뀌었거나, 화면 변화율 >= 6%(이미지·임베드·딥DOM 스크롤)일 때 보완 OCR 수행
+            bool hasFreshVisualChange = probe.Hash == 0 || probe.Hash != _lastOcrThumbHash || target.Hwnd != _lastOcrHwnd || !target.Bounds.Equals(_lastOcrBounds);
+            bool wantsOcr = snapshot.EnableOcrFallback
+                            && _ocrScanner.IsAvailable
+                            && !target.IsSelfTestWindow
+                            && hasFreshVisualChange
+                            && (isOcrPrimary
+                                || forceScan
+                                || _pendingOcrRetry
+                                || uiaFragments.Count < 8
+                                || uiaChanged
+                                || probe.DiffRatio >= 0.06);
 
             if (target.IsSelfTestWindow && snapshot.EnableOcrFallback && _ocrScanner.IsAvailable && uiaFragments.Count == 0)
             {
-                shouldRunOcr = true;
+                wantsOcr = true;
             }
 
-            if (shouldRunOcr)
+            bool ocrRanNow = false;
+            if (wantsOcr)
             {
-                _lastOcrRunUtc = DateTimeOffset.UtcNow;
-                capturedBitmap = await Task.Run(() => _captureService.CaptureWindow(target.Hwnd, out capturedBounds), ct);
-                if (capturedBitmap is not null)
-                {
-                    IReadOnlyList<TextFragment> ocrFragments = await _ocrScanner.ScanAsync(
-                        capturedBitmap,
-                        capturedBounds.IsEmpty ? target.Bounds : capturedBounds,
-                        target.ProcessName,
-                        snapshot.GetEffectiveOcrMaxDimension(),
-                        ct);
+                int cooldownMs = snapshot.GetEffectivePollIntervalMs();
+                double elapsedMs = (DateTimeOffset.UtcNow - _lastOcrRunUtc).TotalMilliseconds;
+                bool bypassCooldown = target.Hwnd != _lastOcrHwnd || (forceScan && elapsedMs >= 350);
 
-                    allFragments.AddRange(ocrFragments);
-                    engineLabel = uiaFragments.Count > 0 ? "UIA + OCR" : "OCR";
+                if (!bypassCooldown && elapsedMs < cooldownMs)
+                {
+                    // 쿨다운으로 밀린 변화는 버리지 않고 쿨다운 만료 시점에 반드시 OCR 재시도 예약
+                    _pendingOcrRetry = true;
+                    int waitMs = Math.Max(80, (int)Math.Ceiling(cooldownMs - elapsedMs) + 60);
+                    ScheduleDebouncedScan(immediate: false, customDelayMs: waitMs);
                 }
+                else
+                {
+                    _lastOcrRunUtc = DateTimeOffset.UtcNow;
+                    capturedBitmap = await Task.Run(() => _captureService.CaptureWindow(target.Hwnd, out capturedBounds), ct);
+                    if (capturedBitmap is not null)
+                    {
+                        bool isDarkMode = probe.AverageLuminance > 0 && probe.AverageLuminance < 95.0;
+                        IReadOnlyList<TextFragment> ocrFragments = await _ocrScanner.ScanAsync(
+                            capturedBitmap,
+                            capturedBounds.IsEmpty ? target.Bounds : capturedBounds,
+                            target.ProcessName,
+                            snapshot.GetEffectiveOcrMaxDimension(),
+                            isDarkMode,
+                            ct);
+
+                        _cachedOcrFragments = ocrFragments;
+                        _lastOcrHwnd = target.Hwnd;
+                        _lastOcrBounds = target.Bounds;
+                        _lastOcrThumbHash = probe.Hash;
+                        _pendingOcrRetry = false;
+                        ocrRanNow = true;
+
+                        allFragments.AddRange(ocrFragments);
+                        engineLabel = uiaFragments.Count > 0 ? "UIA + OCR" : "OCR";
+                    }
+                }
+            }
+
+            // 쿨다운 대기 중이거나 동일 창 유지 중이면 직전 OCR 프래그먼트를 유지하여 카드 깜빡임·누락 방지
+            if (!ocrRanNow
+                && snapshot.EnableOcrFallback
+                && _cachedOcrFragments.Count > 0
+                && target.Hwnd == _lastOcrHwnd
+                && target.Bounds.Equals(_lastOcrBounds))
+            {
+                allFragments.AddRange(_cachedOcrFragments);
+                engineLabel = uiaFragments.Count > 0 ? "UIA + OCR" : "OCR";
             }
 
             if (ct.IsCancellationRequested)
@@ -317,7 +374,6 @@ public sealed class HybridDetectionCoordinator : IDisposable
 
             IReadOnlyList<SpoilerMatch> mergedMatches = RegionMerger.Merge(rawMatches);
 
-            // 반투명 블러 모드는 실제 스포일러가 1건 이상 감지됐을 때만 배경 캡처
             if (snapshot.MaskStyle == MaskStyle.FrostedBlur && mergedMatches.Count > 0 && capturedBitmap is null)
             {
                 capturedBitmap = await Task.Run(() => _captureService.CaptureWindow(target.Hwnd, out capturedBounds), ct);
@@ -339,9 +395,10 @@ public sealed class HybridDetectionCoordinator : IDisposable
 
             _lastScannedHwnd = target.Hwnd;
             _lastScannedBounds = target.Bounds;
-            if (currentThumbHash != 0)
+            _lastUiaSignature = uiaSignature;
+            if (probe.Hash != 0)
             {
-                _lastThumbHash = currentThumbHash;
+                _lastThumbHash = probe.Hash;
             }
 
             ScanStatusInfo status = new(
@@ -372,11 +429,23 @@ public sealed class HybridDetectionCoordinator : IDisposable
         }
     }
 
+    private void ResetDirtyTracking()
+    {
+        _lastScannedHwnd = IntPtr.Zero;
+        _lastThumbHash = 0;
+        _lastOcrThumbHash = 0;
+        _lastUiaSignature = string.Empty;
+        _pendingOcrRetry = false;
+    }
+
     private bool IsWindowTargeted(WindowInfo target)
         => target.IsSelfTestWindow || _settings.IsProcessTargeted(target.ProcessName);
 
     private void PublishClearedStatus(WindowInfo? target)
     {
+        ResetDirtyTracking();
+        _cachedOcrFragments = [];
+
         string procName = target is null
             ? "대기 중"
             : (target.IsSelfTestWindow ? "자체 차단 테스트 창" : target.ProcessName);
@@ -398,6 +467,30 @@ public sealed class HybridDetectionCoordinator : IDisposable
 
         _lastPublishedSignature = signature;
         MatchesUpdated?.Invoke([], status);
+    }
+
+    private static string BuildUiaSignature(IReadOnlyList<TextFragment> fragments)
+    {
+        if (fragments.Count == 0)
+        {
+            return "0";
+        }
+
+        ulong hash = 14695981039346656037UL;
+        const ulong prime = 1099511628211UL;
+        foreach (TextFragment f in fragments)
+        {
+            foreach (char c in f.Text)
+            {
+                hash ^= c;
+                hash *= prime;
+            }
+
+            hash ^= (uint)Math.Round(f.Bounds.Top);
+            hash *= prime;
+        }
+
+        return $"{fragments.Count}:{hash:X16}";
     }
 
     private static string BuildStateSignature(IReadOnlyList<OverlayCardModel> cards, ScanStatusInfo status)

@@ -5,9 +5,9 @@ namespace RacoonDoom.Core.Tests;
 public class AppSettingsTests
 {
     [Theory]
-    [InlineData(PerformanceProfile.Eco, 500, 3200, 1024)]
-    [InlineData(PerformanceProfile.Balanced, 350, 1800, 1280)]
-    [InlineData(PerformanceProfile.Fast, 250, 1000, 1600)]
+    [InlineData(PerformanceProfile.Eco, 500, 3200, 1440)]
+    [InlineData(PerformanceProfile.Balanced, 350, 1800, 1920)]
+    [InlineData(PerformanceProfile.Fast, 250, 1000, 2560)]
     public void PerformanceProfileHelpers_ShouldReturnExpectedIntervalsAndResolution(
         PerformanceProfile profile,
         int expectedDebounce,
