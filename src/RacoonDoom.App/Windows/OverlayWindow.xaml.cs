@@ -1,18 +1,19 @@
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Threading;
 using RacoonDoom.App.Controls;
 using RacoonDoom.App.Native;
 using RacoonDoom.App.Services;
 using RacoonDoom.Core.Models;
-using WpfPoint = System.Windows.Point;
 
 namespace RacoonDoom.App.Windows;
 
 /// <summary>
-/// 스포일러가 없는 영역은 클릭 투과(WS_EX_TRANSPARENT)하고,
-/// 감지된 영역 위 [해제] 버튼에 마우스가 올라갔을 때만 클릭을 허용하는 최상위 투명 오버레이 창.
+/// 스포일러가 없을 때는 숨김(0 비용) 상태를 유지하고,
+/// 스포일러가 감지되면 해당 영역들만 감싸는 최소 크기 최상위 오버레이로 표시합니다.
 /// </summary>
 public partial class OverlayWindow : Window
 {
@@ -20,24 +21,26 @@ public partial class OverlayWindow : Window
     private readonly DispatcherTimer _hitTestTimer;
     private IntPtr _hwnd;
     private bool _isClickThrough = true;
+    private string _lastRenderSignature = string.Empty;
 
     public OverlayWindow()
     {
         InitializeComponent();
 
-        Left = SystemParameters.VirtualScreenLeft;
-        Top = SystemParameters.VirtualScreenTop;
-        Width = SystemParameters.VirtualScreenWidth;
-        Height = SystemParameters.VirtualScreenHeight;
-
         _hitTestTimer = new DispatcherTimer(DispatcherPriority.Input)
         {
-            Interval = TimeSpan.FromMilliseconds(30)
+            Interval = TimeSpan.FromMilliseconds(35)
         };
         _hitTestTimer.Tick += OnHitTestTick;
     }
 
     public event Action<SpoilerMatch>? DismissMatchRequested;
+
+    public void InitializeHidden()
+    {
+        Show();
+        Hide();
+    }
 
     protected override void OnSourceInitialized(EventArgs e)
     {
@@ -66,15 +69,40 @@ public partial class OverlayWindow : Window
 
     public void UpdateCards(IReadOnlyList<OverlayCardModel> models)
     {
-        OverlayCanvas.Children.Clear();
-        _activeCards.Clear();
-
-        if (models.Count == 0 || PresentationSource.FromVisual(OverlayCanvas) is null)
+        if (models.Count == 0)
         {
-            _hitTestTimer.Stop();
-            SetClickThrough(true);
+            if (_activeCards.Count > 0 || IsVisible)
+            {
+                OverlayCanvas.Children.Clear();
+                _activeCards.Clear();
+                _lastRenderSignature = string.Empty;
+                _hitTestTimer.Stop();
+                SetClickThrough(true);
+                Hide();
+            }
             return;
         }
+
+        string signature = BuildRenderSignature(models);
+        if (IsVisible && string.Equals(signature, _lastRenderSignature, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        DpiScale dpi = VisualTreeHelper.GetDpi(this);
+        double scaleX = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
+        double scaleY = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
+
+        double vLeft = SystemParameters.VirtualScreenLeft;
+        double vTop = SystemParameters.VirtualScreenTop;
+        double vRight = vLeft + SystemParameters.VirtualScreenWidth;
+        double vBottom = vTop + SystemParameters.VirtualScreenHeight;
+
+        List<(OverlayCardModel Model, double Left, double Top, double Width, double Height)> layoutItems = new(models.Count);
+        double unionLeft = double.MaxValue;
+        double unionTop = double.MaxValue;
+        double unionRight = double.MinValue;
+        double unionBottom = double.MinValue;
 
         foreach (OverlayCardModel model in models)
         {
@@ -84,49 +112,85 @@ public partial class OverlayWindow : Window
                 continue;
             }
 
-            WpfPoint topLeftDip;
-            WpfPoint bottomRightDip;
-            try
-            {
-                topLeftDip = OverlayCanvas.PointFromScreen(new WpfPoint(r.Left, r.Top));
-                bottomRightDip = OverlayCanvas.PointFromScreen(new WpfPoint(r.Right, r.Bottom));
-            }
-            catch
-            {
-                continue;
-            }
+            double dipWidth = Math.Max(220, r.Width / scaleX);
+            double dipHeight = Math.Max(34, r.Height / scaleY);
+            double dipLeft = Math.Clamp(r.Left / scaleX, vLeft, Math.Max(vLeft, vRight - dipWidth));
+            double dipTop = Math.Clamp(r.Top / scaleY, vTop, Math.Max(vTop, vBottom - dipHeight));
 
-            double dipWidth = Math.Max(220, bottomRightDip.X - topLeftDip.X);
-            double dipHeight = Math.Max(34, bottomRightDip.Y - topLeftDip.Y);
+            layoutItems.Add((model, dipLeft, dipTop, dipWidth, dipHeight));
+            unionLeft = Math.Min(unionLeft, dipLeft);
+            unionTop = Math.Min(unionTop, dipTop);
+            unionRight = Math.Max(unionRight, dipLeft + dipWidth);
+            unionBottom = Math.Max(unionBottom, dipTop + dipHeight);
+        }
 
-            double clampedLeft = Math.Clamp(topLeftDip.X, 0, Math.Max(0, ActualWidth - dipWidth));
-            double clampedTop = Math.Clamp(topLeftDip.Y, 0, Math.Max(0, ActualHeight - dipHeight));
+        if (layoutItems.Count == 0)
+        {
+            OverlayCanvas.Children.Clear();
+            _activeCards.Clear();
+            _lastRenderSignature = string.Empty;
+            _hitTestTimer.Stop();
+            SetClickThrough(true);
+            Hide();
+            return;
+        }
 
-            SpoilerOverlayCard card = new(model, dipHeight)
+        const double pad = 2.0;
+        unionLeft = Math.Max(vLeft, unionLeft - pad);
+        unionTop = Math.Max(vTop, unionTop - pad);
+        unionRight = Math.Min(vRight, unionRight + pad);
+        unionBottom = Math.Min(vBottom, unionBottom + pad);
+
+        Left = unionLeft;
+        Top = unionTop;
+        Width = Math.Max(1, unionRight - unionLeft);
+        Height = Math.Max(1, unionBottom - unionTop);
+
+        OverlayCanvas.Children.Clear();
+        _activeCards.Clear();
+
+        foreach ((OverlayCardModel model, double left, double top, double width, double height) in layoutItems)
+        {
+            SpoilerOverlayCard card = new(model, height)
             {
-                Width = dipWidth,
-                Height = dipHeight
+                Width = width,
+                Height = height
             };
             card.DismissRequested += match => DismissMatchRequested?.Invoke(match);
 
-            Canvas.SetLeft(card, clampedLeft);
-            Canvas.SetTop(card, clampedTop);
+            Canvas.SetLeft(card, left - unionLeft);
+            Canvas.SetTop(card, top - unionTop);
             OverlayCanvas.Children.Add(card);
             _activeCards.Add(card);
         }
 
-        if (_activeCards.Count > 0)
+        _lastRenderSignature = signature;
+
+        if (!IsVisible)
         {
-            if (!_hitTestTimer.IsEnabled)
-            {
-                _hitTestTimer.Start();
-            }
+            Show();
         }
-        else
+
+        if (!_hitTestTimer.IsEnabled)
         {
-            _hitTestTimer.Stop();
-            SetClickThrough(true);
+            _hitTestTimer.Start();
         }
+    }
+
+    private static string BuildRenderSignature(IReadOnlyList<OverlayCardModel> models)
+    {
+        StringBuilder sb = new();
+        foreach (OverlayCardModel m in models)
+        {
+            sb.Append(m.MaskStyle).Append('|')
+              .Append(m.Match.MatchKey).Append('|')
+              .Append(Math.Round(m.Match.Bounds.Left)).Append(',')
+              .Append(Math.Round(m.Match.Bounds.Top)).Append(',')
+              .Append(Math.Round(m.Match.Bounds.Width)).Append(',')
+              .Append(Math.Round(m.Match.Bounds.Height)).Append(';');
+        }
+
+        return sb.ToString();
     }
 
     private void OnHitTestTick(object? sender, EventArgs e)
@@ -185,7 +249,6 @@ public partial class OverlayWindow : Window
     {
         if (msg == NativeMethods.WM_MOUSEACTIVATE)
         {
-            // [해제] 버튼 클릭 시에도 보호 중인 타 앱 창 포커스를 뺏지 않음
             handled = true;
             return new IntPtr(NativeMethods.MA_NOACTIVATE);
         }

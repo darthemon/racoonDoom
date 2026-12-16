@@ -8,9 +8,16 @@
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\..\Assets\racoondoom.ico</ApplicationIcon>
     <AssemblyName>RacoonDoom.App</AssemblyName>
     <RootNamespace>RacoonDoom.App</RootNamespace>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
   </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\Assets\racoondoom.ico" LogicalName="RacoonDoom.App.Assets.racoondoom.ico" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\RacoonDoom.Core\RacoonDoom.Core.csproj" />

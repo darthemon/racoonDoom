@@ -1,9 +1,10 @@
+using System.Buffers;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.WindowsRuntime;
 using RacoonDoom.Core.Models;
 using Windows.Globalization;
 using Windows.Graphics.Imaging;
 using Windows.Media.Ocr;
-using Windows.Security.Cryptography;
 using Windows.Storage.Streams;
 using Drawing = System.Drawing;
 using Drawing2D = System.Drawing.Drawing2D;
@@ -12,39 +13,32 @@ using DrawingImaging = System.Drawing.Imaging;
 namespace RacoonDoom.App.Services;
 
 /// <summary>
-/// 2차 폴백/보완 엔진: Windows 내장 로컬 OCR(Windows.Media.Ocr)로 한국어/영어 텍스트와 단어 좌표를 추출합니다.
+/// 2차 폴백/보완 엔진: Windows 내장 로컬 OCR(Windows.Media.Ocr) 지연 초기화 + 단일 엔진 + 0할당 버퍼 풀링.
 /// </summary>
 public sealed class WindowsOcrScanner
 {
-    private readonly List<OcrEngine> _engines = [];
+    private readonly string? _preferredTag;
+    private readonly object _engineLock = new();
+    private OcrEngine? _primaryEngine;
+    private bool _engineInitialized;
 
     public WindowsOcrScanner()
     {
-        List<string> labels = [];
+        _preferredTag = DetectSupportedLanguageTag("ko")
+                        ?? DetectSupportedLanguageTag("en-US")
+                        ?? DetectProfileLanguageTag();
 
-        TryAddLanguageEngine("ko", labels);
-        TryAddLanguageEngine("en-US", labels);
-
-        if (_engines.Count == 0)
-        {
-            OcrEngine? fallback = OcrEngine.TryCreateFromUserProfileLanguages();
-            if (fallback is not null)
-            {
-                _engines.Add(fallback);
-                labels.Add(fallback.RecognizerLanguage.LanguageTag);
-            }
-        }
-
-        AvailableLanguagesSummary = labels.Count > 0 ? string.Join(", ", labels) : "사용 가능 언어 없음";
+        AvailableLanguagesSummary = _preferredTag ?? "사용 가능 언어 없음";
     }
 
-    public bool IsAvailable => _engines.Count > 0;
+    public bool IsAvailable => _preferredTag is not null;
     public string AvailableLanguagesSummary { get; }
 
     public async Task<IReadOnlyList<TextFragment>> ScanAsync(
         Drawing.Bitmap sourceBitmap,
         ScreenRect windowBounds,
         string processName,
+        int maxDimension,
         CancellationToken cancellationToken)
     {
         List<TextFragment> results = [];
@@ -53,7 +47,13 @@ public sealed class WindowsOcrScanner
             return results;
         }
 
-        uint maxDim = OcrEngine.MaxImageDimension;
+        OcrEngine? engine = EnsureEngine();
+        if (engine is null)
+        {
+            return results;
+        }
+
+        uint effectiveMaxDim = (uint)Math.Clamp(maxDimension, 512, (int)OcrEngine.MaxImageDimension);
         Drawing.Bitmap? scaledBitmap = null;
         double scaleBackX = 1.0;
         double scaleBackY = 1.0;
@@ -61,16 +61,16 @@ public sealed class WindowsOcrScanner
         try
         {
             Drawing.Bitmap targetBitmap = sourceBitmap;
-            if (sourceBitmap.Width > maxDim || sourceBitmap.Height > maxDim)
+            if (sourceBitmap.Width > effectiveMaxDim || sourceBitmap.Height > effectiveMaxDim)
             {
-                double ratio = Math.Min((double)maxDim / sourceBitmap.Width, (double)maxDim / sourceBitmap.Height);
+                double ratio = Math.Min((double)effectiveMaxDim / sourceBitmap.Width, (double)effectiveMaxDim / sourceBitmap.Height);
                 int newW = Math.Max(32, (int)Math.Floor(sourceBitmap.Width * ratio));
                 int newH = Math.Max(32, (int)Math.Floor(sourceBitmap.Height * ratio));
 
                 scaledBitmap = new Drawing.Bitmap(newW, newH, DrawingImaging.PixelFormat.Format32bppPArgb);
                 using (Drawing.Graphics g = Drawing.Graphics.FromImage(scaledBitmap))
                 {
-                    g.InterpolationMode = Drawing2D.InterpolationMode.HighQualityBilinear;
+                    g.InterpolationMode = Drawing2D.InterpolationMode.Bilinear;
                     g.DrawImage(sourceBitmap, 0, 0, newW, newH);
                 }
 
@@ -80,58 +80,49 @@ public sealed class WindowsOcrScanner
             }
 
             using SoftwareBitmap softwareBitmap = ConvertToSoftwareBitmap(targetBitmap);
-
-            foreach (OcrEngine engine in _engines)
+            OcrResult ocrResult = await engine.RecognizeAsync(softwareBitmap).AsTask(cancellationToken);
+            if (ocrResult?.Lines is null)
             {
-                if (cancellationToken.IsCancellationRequested)
-                {
-                    break;
-                }
+                return results;
+            }
 
-                OcrResult ocrResult = await engine.RecognizeAsync(softwareBitmap).AsTask(cancellationToken);
-                if (ocrResult?.Lines is null)
+            foreach (OcrLine line in ocrResult.Lines)
+            {
+                if (string.IsNullOrWhiteSpace(line.Text) || line.Words is null || line.Words.Count == 0)
                 {
                     continue;
                 }
 
-                foreach (OcrLine line in ocrResult.Lines)
+                double minX = double.MaxValue;
+                double minY = double.MaxValue;
+                double maxX = double.MinValue;
+                double maxY = double.MinValue;
+
+                foreach (OcrWord word in line.Words)
                 {
-                    if (string.IsNullOrWhiteSpace(line.Text) || line.Words is null || line.Words.Count == 0)
-                    {
-                        continue;
-                    }
+                    var r = word.BoundingRect;
+                    minX = Math.Min(minX, r.X);
+                    minY = Math.Min(minY, r.Y);
+                    maxX = Math.Max(maxX, r.X + r.Width);
+                    maxY = Math.Max(maxY, r.Y + r.Height);
+                }
 
-                    double minX = double.MaxValue;
-                    double minY = double.MaxValue;
-                    double maxX = double.MinValue;
-                    double maxY = double.MinValue;
+                if (maxX <= minX || maxY <= minY)
+                {
+                    continue;
+                }
 
-                    foreach (OcrWord word in line.Words)
-                    {
-                        var r = word.BoundingRect;
-                        minX = Math.Min(minX, r.X);
-                        minY = Math.Min(minY, r.Y);
-                        maxX = Math.Max(maxX, r.X + r.Width);
-                        maxY = Math.Max(maxY, r.Y + r.Height);
-                    }
+                ScreenRect screenRect = new ScreenRect(
+                    windowBounds.Left + (minX * scaleBackX),
+                    windowBounds.Top + (minY * scaleBackY),
+                    (maxX - minX) * scaleBackX,
+                    (maxY - minY) * scaleBackY)
+                    .Inflate(6, 4)
+                    .ClampTo(windowBounds);
 
-                    if (maxX <= minX || maxY <= minY)
-                    {
-                        continue;
-                    }
-
-                    ScreenRect screenRect = new ScreenRect(
-                        windowBounds.Left + (minX * scaleBackX),
-                        windowBounds.Top + (minY * scaleBackY),
-                        (maxX - minX) * scaleBackX,
-                        (maxY - minY) * scaleBackY)
-                        .Inflate(6, 4)
-                        .ClampTo(windowBounds);
-
-                    if (!screenRect.IsEmpty)
-                    {
-                        results.Add(new TextFragment(line.Text.Trim(), screenRect, DetectionSource.Ocr, processName));
-                    }
+                if (!screenRect.IsEmpty)
+                {
+                    results.Add(new TextFragment(line.Text.Trim(), screenRect, DetectionSource.Ocr, processName));
                 }
             }
         }
@@ -150,25 +141,59 @@ public sealed class WindowsOcrScanner
         return results;
     }
 
-    private void TryAddLanguageEngine(string languageTag, List<string> labels)
+    private OcrEngine? EnsureEngine()
+    {
+        if (_engineInitialized)
+        {
+            return _primaryEngine;
+        }
+
+        lock (_engineLock)
+        {
+            if (_engineInitialized)
+            {
+                return _primaryEngine;
+            }
+
+            if (!string.IsNullOrWhiteSpace(_preferredTag))
+            {
+                try
+                {
+                    _primaryEngine = OcrEngine.TryCreateFromLanguage(new Language(_preferredTag));
+                }
+                catch
+                {
+                }
+            }
+
+            _primaryEngine ??= OcrEngine.TryCreateFromUserProfileLanguages();
+            _engineInitialized = true;
+            return _primaryEngine;
+        }
+    }
+
+    private static string? DetectSupportedLanguageTag(string languageTag)
     {
         try
         {
             Language lang = new(languageTag);
-            if (!OcrEngine.IsLanguageSupported(lang))
-            {
-                return;
-            }
-
-            OcrEngine? engine = OcrEngine.TryCreateFromLanguage(lang);
-            if (engine is not null && !_engines.Any(e => e.RecognizerLanguage.LanguageTag.Equals(engine.RecognizerLanguage.LanguageTag, StringComparison.OrdinalIgnoreCase)))
-            {
-                _engines.Add(engine);
-                labels.Add(engine.RecognizerLanguage.LanguageTag);
-            }
+            return OcrEngine.IsLanguageSupported(lang) ? lang.LanguageTag : null;
         }
         catch
         {
+            return null;
+        }
+    }
+
+    private static string? DetectProfileLanguageTag()
+    {
+        try
+        {
+            return OcrEngine.AvailableRecognizerLanguages.FirstOrDefault()?.LanguageTag;
+        }
+        catch
+        {
+            return null;
         }
     }
 
@@ -183,34 +208,25 @@ public sealed class WindowsOcrScanner
             DrawingImaging.ImageLockMode.ReadOnly,
             DrawingImaging.PixelFormat.Format32bppPArgb);
 
+        int tightByteCount = w * h * 4;
+        byte[] rented = ArrayPool<byte>.Shared.Rent(tightByteCount);
+
         try
         {
-            int byteCount = Math.Abs(data.Stride) * h;
-            byte[] buffer = new byte[byteCount];
-
             if (data.Stride == w * 4)
             {
-                Marshal.Copy(data.Scan0, buffer, 0, byteCount);
+                Marshal.Copy(data.Scan0, rented, 0, tightByteCount);
             }
             else
             {
-                byte[] tightBuffer = new byte[w * h * 4];
                 int rowBytes = w * 4;
                 for (int y = 0; y < h; y++)
                 {
-                    Marshal.Copy(data.Scan0 + (y * data.Stride), tightBuffer, y * rowBytes, rowBytes);
+                    Marshal.Copy(data.Scan0 + (y * data.Stride), rented, y * rowBytes, rowBytes);
                 }
-
-                IBuffer tightIBuf = CryptographicBuffer.CreateFromByteArray(tightBuffer);
-                return SoftwareBitmap.CreateCopyFromBuffer(
-                    tightIBuf,
-                    BitmapPixelFormat.Bgra8,
-                    w,
-                    h,
-                    BitmapAlphaMode.Premultiplied);
             }
 
-            IBuffer winRtBuffer = CryptographicBuffer.CreateFromByteArray(buffer);
+            IBuffer winRtBuffer = rented.AsBuffer(0, tightByteCount);
             return SoftwareBitmap.CreateCopyFromBuffer(
                 winRtBuffer,
                 BitmapPixelFormat.Bgra8,
@@ -220,6 +236,7 @@ public sealed class WindowsOcrScanner
         }
         finally
         {
+            ArrayPool<byte>.Shared.Return(rented);
             bitmap.UnlockBits(data);
         }
     }

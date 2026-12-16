@@ -9,9 +9,6 @@
             BorderThickness="1.5"
             BorderBrush="#34D399"
             ClipToBounds="True">
-        <Border.Effect>
-            <DropShadowEffect Color="#000000" BlurRadius="10" ShadowDepth="2" Opacity="0.55" />
-        </Border.Effect>
 
         <Grid>
             <!-- 반투명 블러 모드용 배경 이미지 + 프로스트 글래스 베일 -->

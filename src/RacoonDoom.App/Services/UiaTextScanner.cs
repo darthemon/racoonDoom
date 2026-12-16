@@ -12,10 +12,10 @@ namespace RacoonDoom.App.Services;
 /// </summary>
 public sealed class UiaTextScanner
 {
-    private const int MaxDepth = 18;
-    private const int MaxNodes = 700;
-    private const int MaxTextLinesPerControl = 80;
-    private const long TimeBudgetMs = 260;
+    private const int MaxDepth = 15;
+    private const int MaxNodes = 350;
+    private const int MaxTextLinesPerControl = 45;
+    private const long TimeBudgetMs = 120;
 
     public Task<IReadOnlyList<TextFragment>> ScanAsync(
         IntPtr hwnd,
@@ -59,18 +59,20 @@ public sealed class UiaTextScanner
                     Rect rawRect;
                     bool isOffscreen;
                     string? name;
+                    ControlType controlType;
                     try
                     {
                         rawRect = element.Current.BoundingRectangle;
                         isOffscreen = element.Current.IsOffscreen;
                         name = element.Current.Name;
+                        controlType = element.Current.ControlType;
                     }
                     catch (Exception ex) when (ex is ElementNotAvailableException or COMException or InvalidOperationException)
                     {
                         continue;
                     }
 
-                    if (isOffscreen)
+                    if (isOffscreen || ShouldSkipSubtree(controlType))
                     {
                         continue;
                     }
@@ -85,8 +87,15 @@ public sealed class UiaTextScanner
                             fragments.Add(new TextFragment(name.Trim(), elemRect, DetectionSource.Uia, processName));
                         }
 
-                        TryExtractValuePattern(element, elemRect, isOversizedContainer, processName, fragments);
-                        TryExtractTextPatternLines(element, windowBounds, processName, fragments, cancellationToken);
+                        if (controlType == ControlType.Edit || controlType == ControlType.ComboBox)
+                        {
+                            TryExtractValuePattern(element, elemRect, isOversizedContainer, processName, fragments);
+                        }
+
+                        if (controlType == ControlType.Document || controlType == ControlType.Edit)
+                        {
+                            TryExtractTextPatternLines(element, windowBounds, processName, fragments, cancellationToken);
+                        }
                     }
 
                     if (depth >= MaxDepth)
@@ -123,6 +132,16 @@ public sealed class UiaTextScanner
             return fragments;
         }, cancellationToken);
     }
+
+    private static bool ShouldSkipSubtree(ControlType controlType)
+        => controlType == ControlType.ScrollBar
+           || controlType == ControlType.Thumb
+           || controlType == ControlType.Separator
+           || controlType == ControlType.MenuBar
+           || controlType == ControlType.TitleBar
+           || controlType == ControlType.StatusBar
+           || controlType == ControlType.Image
+           || controlType == ControlType.ProgressBar;
 
     private static void TryExtractValuePattern(
         AutomationElement element,

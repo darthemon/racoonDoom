@@ -53,6 +53,7 @@ public static class KeywordCatalog
     public static readonly string[] StandardDirectKorean =
     [
         "둠스데이",
+        "듬스데이",
         "어벤져스",
         "닥터 둠",
         "닥터둠",

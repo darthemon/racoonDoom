@@ -1,8 +1,10 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Media;
+using System.Windows.Threading;
+using RacoonDoom.App.Native;
 using RacoonDoom.App.Services;
 using RacoonDoom.Core.Models;
 using WpfButton = System.Windows.Controls.Button;
@@ -19,6 +21,7 @@ public partial class SidebarWindow : Window
     private readonly Action _onOpenPreviewTestRequested;
     private readonly Action _onExitRequested;
     private readonly List<string> _customKeywords = [];
+    private readonly DispatcherTimer _memoryTimer;
 
     private bool _isInitialized;
     private bool _suppressEvents;
@@ -42,6 +45,12 @@ public partial class SidebarWindow : Window
         _onOpenPreviewTestRequested = onOpenPreviewTestRequested;
         _onExitRequested = onExitRequested;
 
+        _memoryTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromSeconds(3)
+        };
+        _memoryTimer.Tick += (_, _) => UpdateMemoryUsageLabel();
+
         OcrLanguagesText.Text = $"OCR 언어: {ocrLanguagesSummary}";
         SyncSettingsFromExternal(initialSettings);
         DockToWorkArea();
@@ -61,6 +70,7 @@ public partial class SidebarWindow : Window
 
     public void ForceClose()
     {
+        _memoryTimer.Stop();
         _allowClose = true;
         Close();
     }
@@ -83,10 +93,23 @@ public partial class SidebarWindow : Window
             StandardRadio.IsChecked = settings.Intensity == DetectionIntensity.Standard;
             IroncladRadio.IsChecked = settings.Intensity == DetectionIntensity.Ironclad;
 
+            AutoStartToggle.IsChecked = settings.AutoStartWithWindows;
+            TopmostToggle.IsChecked = settings.SidebarTopmost;
+            StartMinimizedToggle.IsChecked = settings.StartMinimized;
+            CloseToTrayToggle.IsChecked = settings.CloseToTray;
+
+            PerfEcoRadio.IsChecked = settings.PerformanceProfile == PerformanceProfile.Eco;
+            PerfBalancedRadio.IsChecked = settings.PerformanceProfile == PerformanceProfile.Balanced;
+            PerfFastRadio.IsChecked = settings.PerformanceProfile == PerformanceProfile.Fast;
+
+            Topmost = settings.SidebarTopmost;
+            UpdateCloseButtonTooltip(settings.CloseToTray);
+
             _customKeywords.Clear();
             _customKeywords.AddRange(settings.CustomKeywords);
             RebuildCustomKeywordChips();
             UpdateIntensityDescription(settings.Intensity);
+            UpdatePerformanceDescription(settings.PerformanceProfile);
             UpdateStatusPill(settings.ProtectionEnabled);
         }
         finally
@@ -112,10 +135,18 @@ public partial class SidebarWindow : Window
         if (!_allowClose)
         {
             e.Cancel = true;
-            _onExitRequested();
+            if (CloseToTrayToggle.IsChecked == true)
+            {
+                Hide();
+            }
+            else
+            {
+                _onExitRequested();
+            }
             return;
         }
 
+        _memoryTimer.Stop();
         base.OnClosing(e);
     }
 
@@ -130,6 +161,10 @@ public partial class SidebarWindow : Window
 
     private AppSettings BuildSettingsFromUi()
     {
+        PerformanceProfile perf = PerfEcoRadio.IsChecked == true
+            ? PerformanceProfile.Eco
+            : (PerfFastRadio.IsChecked == true ? PerformanceProfile.Fast : PerformanceProfile.Balanced);
+
         return new AppSettings
         {
             ProtectionEnabled = ProtectionToggle.IsChecked == true,
@@ -140,6 +175,11 @@ public partial class SidebarWindow : Window
             ProtectAllActiveWindows = AllWindowsCheck.IsChecked == true,
             EnableOcrFallback = OcrFallbackCheck.IsChecked == true,
             Intensity = IroncladRadio.IsChecked == true ? DetectionIntensity.Ironclad : DetectionIntensity.Standard,
+            AutoStartWithWindows = AutoStartToggle.IsChecked == true,
+            SidebarTopmost = TopmostToggle.IsChecked == true,
+            StartMinimized = StartMinimizedToggle.IsChecked == true,
+            CloseToTray = CloseToTrayToggle.IsChecked == true,
+            PerformanceProfile = perf,
             CustomKeywords = [.. _customKeywords]
         };
     }
@@ -152,9 +192,41 @@ public partial class SidebarWindow : Window
         }
 
         AppSettings updated = BuildSettingsFromUi();
+        Topmost = updated.SidebarTopmost;
+        UpdateCloseButtonTooltip(updated.CloseToTray);
         UpdateIntensityDescription(updated.Intensity);
+        UpdatePerformanceDescription(updated.PerformanceProfile);
         UpdateStatusPill(updated.ProtectionEnabled);
         _onSettingsChanged(updated);
+    }
+
+    private void OnTabChanged(object sender, RoutedEventArgs e)
+    {
+        if (!_isInitialized)
+        {
+            return;
+        }
+
+        bool showSettings = AppSettingsTabRadio.IsChecked == true;
+        ProtectionTabView.Visibility = showSettings ? Visibility.Collapsed : Visibility.Visible;
+        AppSettingsTabView.Visibility = showSettings ? Visibility.Visible : Visibility.Collapsed;
+
+        if (showSettings)
+        {
+            UpdateMemoryUsageLabel();
+            _memoryTimer.Start();
+        }
+        else
+        {
+            _memoryTimer.Stop();
+        }
+    }
+
+    private void UpdateCloseButtonTooltip(bool closeToTray)
+    {
+        TopRightCloseButton.ToolTip = closeToTray
+            ? "트레이로 숨기기 (Ctrl+Shift+D로 복원)"
+            : "RacoonDoom 완전 종료";
     }
 
     private void UpdateIntensityDescription(DetectionIntensity intensity)
@@ -162,6 +234,30 @@ public partial class SidebarWindow : Window
         IntensityDescText.Text = intensity == DetectionIntensity.Ironclad
             ? "철통 방어: 표준 규칙 + 판타스틱4·엑스맨·썬더볼츠·MCU 출연진·멀티버스 전체 차단"
             : "표준 보호: 둠스데이·어벤져스·닥터 둠·라트베리아·시크릿 워즈 + 로다주/루소형제 조합 (DOOM Eternal/doomscrolling 제외)";
+    }
+
+    private void UpdatePerformanceDescription(PerformanceProfile profile)
+    {
+        PerfDescText.Text = profile switch
+        {
+            PerformanceProfile.Eco => "저전력: 3.2초 주기 · 1024px OCR (CPU·RAM 사용량 최소)",
+            PerformanceProfile.Fast => "빠른 감지: 1.0초 주기 · 1600px OCR (즉각 반응 우선)",
+            _ => "균형: 1.8초 주기 · 1280px OCR (낮은 CPU/메모리 점유)"
+        };
+    }
+
+    private void UpdateMemoryUsageLabel()
+    {
+        try
+        {
+            using Process p = Process.GetCurrentProcess();
+            double workingSetMb = p.WorkingSet64 / (1024.0 * 1024.0);
+            double privateMb = p.PrivateMemorySize64 / (1024.0 * 1024.0);
+            MemoryUsageText.Text = $"메모리 사용량: 작업 세트 {workingSetMb:F1} MB (전용 {privateMb:F1} MB)";
+        }
+        catch
+        {
+        }
     }
 
     private void UpdateStatusPill(bool enabled)
@@ -285,6 +381,33 @@ public partial class SidebarWindow : Window
 
     private void OnMinimizeClicked(object sender, RoutedEventArgs e)
         => WindowState = WindowState.Minimized;
+
+    private void OnTopRightCloseClicked(object sender, RoutedEventArgs e)
+    {
+        if (CloseToTrayToggle.IsChecked == true)
+        {
+            Hide();
+        }
+        else
+        {
+            _onExitRequested();
+        }
+    }
+
+    private void OnTrimMemoryClicked(object sender, RoutedEventArgs e)
+    {
+        GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
+        try
+        {
+            using Process p = Process.GetCurrentProcess();
+            NativeMethods.SetProcessWorkingSetSize(p.Handle, new IntPtr(-1), new IntPtr(-1));
+        }
+        catch
+        {
+        }
+        UpdateMemoryUsageLabel();
+    }
+
     private void OnRehideAllClicked(object sender, RoutedEventArgs e) => _onRehideAllRequested();
     private void OnOpenPreviewTestClicked(object sender, RoutedEventArgs e) => _onOpenPreviewTestRequested();
     private void OnExitClicked(object sender, RoutedEventArgs e) => _onExitRequested();

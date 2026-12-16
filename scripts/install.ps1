@@ -160,7 +160,7 @@ function Install-RacoonDoom {
                 --self-contained true `
                 -p:PublishSingleFile=true `
                 -p:IncludeNativeLibrariesForSelfExtract=true `
-                -p:EnableCompressionInSingleFile=true `
+                -p:EnableCompressionInSingleFile=false `
                 -p:DebugType=None `
                 -p:DebugSymbols=false `
                 -o $pubDir
@@ -214,6 +214,7 @@ function Install-RacoonDoom {
             $sc = $wsh.CreateShortcut($shortcutPath)
             $sc.TargetPath = $targetExe
             $sc.WorkingDirectory = $appDir
+            $sc.IconLocation = "$targetExe,0"
             $sc.Description = 'RacoonDoom - Avengers: Doomsday Spoiler Blocker'
             $sc.Save()
         }

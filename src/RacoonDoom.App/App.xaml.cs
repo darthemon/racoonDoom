@@ -1,6 +1,8 @@
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Threading;
+using RacoonDoom.App.Native;
 using RacoonDoom.App.Services;
 using RacoonDoom.App.Windows;
 using RacoonDoom.Core.Models;
@@ -45,6 +47,7 @@ public partial class App : System.Windows.Application
 
         _settingsStore = new SettingsStore();
         AppSettings settings = _settingsStore.Load();
+        settings.AutoStartWithWindows = StartupRegistrationService.IsEnabled();
 
         _captureService = new WindowCaptureService();
         _uiaScanner = new UiaTextScanner();
@@ -59,13 +62,14 @@ public partial class App : System.Windows.Application
 
         _overlayWindow = new OverlayWindow();
         _overlayWindow.DismissMatchRequested += match => _coordinator.DismissMatch(match);
-        _overlayWindow.Show();
+        _overlayWindow.InitializeHidden();
 
         _sidebarWindow = new SidebarWindow(
             settings,
             _ocrScanner.AvailableLanguagesSummary,
             onSettingsChanged: updated =>
             {
+                StartupRegistrationService.SetEnabled(updated.AutoStartWithWindows);
                 _settingsStore.Save(updated);
                 _coordinator.UpdateSettings(updated);
                 _trayService?.UpdateState(updated, 0);
@@ -111,9 +115,26 @@ public partial class App : System.Windows.Application
         };
 
         _trayService.UpdateState(settings, 0);
+        if (settings.StartMinimized)
+        {
+            _sidebarWindow.WindowState = WindowState.Minimized;
+        }
         _sidebarWindow.Show();
         _windowTracker.Start();
         _coordinator.Start();
+
+        _ = Task.Delay(2500).ContinueWith(_ =>
+        {
+            try
+            {
+                GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
+                using Process p = Process.GetCurrentProcess();
+                NativeMethods.SetProcessWorkingSetSize(p.Handle, new IntPtr(-1), new IntPtr(-1));
+            }
+            catch
+            {
+            }
+        }, TaskScheduler.Default);
     }
 
     private void ToggleSidebar()
@@ -168,6 +189,7 @@ public partial class App : System.Windows.Application
         _trayService?.Dispose();
         _coordinator?.Dispose();
         _windowTracker?.Dispose();
+        _captureService?.Dispose();
         _overlayWindow?.Close();
         _sidebarWindow?.ForceClose();
 

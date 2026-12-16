@@ -5,23 +5,21 @@
         Title="RacoonDoom - 너굴둠 제어 본부"
         Width="366"
         WindowStyle="None"
-        AllowsTransparency="True"
-        Background="Transparent"
-        Topmost="True"
+        AllowsTransparency="False"
+        Background="#06150E"
+        Topmost="False"
         ShowInTaskbar="True"
         ResizeMode="CanMinimize">
 
-    <Border Margin="6"
-            CornerRadius="14"
-            Background="#F706150E"
+    <Border Margin="0"
+            CornerRadius="0"
+            Background="#06150E"
             BorderThickness="1.5"
             BorderBrush="{StaticResource DoomMetalBorderBrush}">
-        <Border.Effect>
-            <DropShadowEffect Color="#000000" BlurRadius="18" ShadowDepth="0" Opacity="0.7" />
-        </Border.Effect>
 
         <Grid>
             <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
@@ -29,8 +27,7 @@
 
             <!-- 상단 닥터 둠 헤더 -->
             <Border Grid.Row="0"
-                    CornerRadius="12,12,0,0"
-                    Padding="14,12"
+                    Padding="14,11"
                     BorderThickness="0,0,0,1"
                     BorderBrush="#1F4D36"
                     MouseLeftButtonDown="OnHeaderMouseLeftButtonDown">
@@ -49,8 +46,8 @@
                     </Grid.ColumnDefinitions>
 
                     <controls:RacoonDoomMascot Grid.Column="0"
-                                               Width="54"
-                                               Height="54"
+                                               Width="52"
+                                               Height="52"
                                                IsCompactHead="False"
                                                Margin="0,0,11,0" />
 
@@ -104,9 +101,10 @@
                                 FontSize="11"
                                 Margin="0,0,4,0"
                                 Style="{StaticResource DoomMetalButtonStyle}" />
-                        <Button Content="×"
-                                ToolTip="RacoonDoom 완전 종료"
-                                Click="OnExitClicked"
+                        <Button x:Name="TopRightCloseButton"
+                                Content="×"
+                                ToolTip="RacoonDoom 종료 (또는 설정에 따라 트레이로 숨김)"
+                                Click="OnTopRightCloseClicked"
                                 Padding="8,2"
                                 FontSize="13"
                                 Background="#451A1E"
@@ -117,8 +115,40 @@
                 </Grid>
             </Border>
 
-            <!-- 메인 설정 스크롤 영역 -->
-            <ScrollViewer Grid.Row="1"
+            <!-- 탭 전환 바 (보호 제어 / 앱 설정) -->
+            <Border Grid.Row="1"
+                    Background="#071910"
+                    BorderBrush="#1F4D36"
+                    BorderThickness="0,0,0,1"
+                    Padding="12,8">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <RadioButton x:Name="ProtectionTabRadio"
+                                 Grid.Column="0"
+                                 GroupName="SidebarTabGroup"
+                                 Content="보호 제어"
+                                 IsChecked="True"
+                                 Checked="OnTabChanged"
+                                 Padding="8,5"
+                                 Margin="0,0,4,0"
+                                 Style="{StaticResource DoomSegmentRadioStyle}" />
+                    <RadioButton x:Name="AppSettingsTabRadio"
+                                 Grid.Column="1"
+                                 GroupName="SidebarTabGroup"
+                                 Content="앱 설정"
+                                 Checked="OnTabChanged"
+                                 Padding="8,5"
+                                 Margin="4,0,0,0"
+                                 Style="{StaticResource DoomSegmentRadioStyle}" />
+                </Grid>
+            </Border>
+
+            <!-- 탭 1: 보호 제어 패널 -->
+            <ScrollViewer x:Name="ProtectionTabView"
+                          Grid.Row="2"
                           VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled"
                           Padding="14,12">
@@ -141,7 +171,7 @@
                                                Foreground="#ECFDF5"
                                                FontSize="13.5"
                                                FontWeight="Bold" />
-                                    <TextBlock Text="단축키 Ctrl+Shift+D 로 사이드바 열기/닫기"
+                                    <TextBlock Text="단축키 Ctrl+Shift+D 로 창 내리기/올리기"
                                                Foreground="#94A3B8"
                                                FontSize="10.5"
                                                Margin="0,2,0,0" />
@@ -351,12 +381,185 @@
                 </StackPanel>
             </ScrollViewer>
 
+            <!-- 탭 2: 앱 설정 패널 -->
+            <ScrollViewer x:Name="AppSettingsTabView"
+                          Grid.Row="2"
+                          Visibility="Collapsed"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled"
+                          Padding="14,12">
+                <StackPanel>
+                    <!-- 창 & 시작 동작 -->
+                    <Border Background="#0B2217"
+                            BorderBrush="#1F4D36"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="12,10"
+                            Margin="0,0,0,10">
+                        <StackPanel>
+                            <TextBlock Text="창 &amp; 시작 동작"
+                                       Foreground="#A7F3D0"
+                                       FontSize="12"
+                                       FontWeight="Bold"
+                                       Margin="0,0,0,8" />
+
+                            <CheckBox x:Name="AutoStartToggle"
+                                      IsChecked="False"
+                                      Checked="OnAnySettingChanged"
+                                      Unchecked="OnAnySettingChanged"
+                                      Margin="0,0,0,10"
+                                      Style="{StaticResource DoomToggleSwitchStyle}">
+                                <StackPanel>
+                                    <TextBlock Text="Windows 시작 시 자동 실행"
+                                               Foreground="#ECFDF5"
+                                               FontSize="12.5"
+                                               FontWeight="SemiBold" />
+                                    <TextBlock Text="로그인 시 RacoonDoom을 자동으로 켭니다"
+                                               Foreground="#94A3B8"
+                                               FontSize="10.5" />
+                                </StackPanel>
+                            </CheckBox>
+
+                            <CheckBox x:Name="TopmostToggle"
+                                      IsChecked="False"
+                                      Checked="OnAnySettingChanged"
+                                      Unchecked="OnAnySettingChanged"
+                                      Margin="0,0,0,10"
+                                      Style="{StaticResource DoomToggleSwitchStyle}">
+                                <StackPanel>
+                                    <TextBlock Text="제어 창 항상 다른 앱 위에 배치"
+                                               Foreground="#ECFDF5"
+                                               FontSize="12.5"
+                                               FontWeight="SemiBold" />
+                                    <TextBlock Text="끄면 일반 창처럼 다른 앱 뒤로 내려갑니다"
+                                               Foreground="#94A3B8"
+                                               FontSize="10.5" />
+                                </StackPanel>
+                            </CheckBox>
+
+                            <CheckBox x:Name="StartMinimizedToggle"
+                                      IsChecked="False"
+                                      Checked="OnAnySettingChanged"
+                                      Unchecked="OnAnySettingChanged"
+                                      Margin="0,0,0,10"
+                                      Style="{StaticResource DoomToggleSwitchStyle}">
+                                <StackPanel>
+                                    <TextBlock Text="실행 시 작업 표시줄로 최소화 시작"
+                                               Foreground="#ECFDF5"
+                                               FontSize="12.5"
+                                               FontWeight="SemiBold" />
+                                    <TextBlock Text="자동 실행 시 화면을 가리지 않고 시작합니다"
+                                               Foreground="#94A3B8"
+                                               FontSize="10.5" />
+                                </StackPanel>
+                            </CheckBox>
+
+                            <CheckBox x:Name="CloseToTrayToggle"
+                                      IsChecked="False"
+                                      Checked="OnAnySettingChanged"
+                                      Unchecked="OnAnySettingChanged"
+                                      Style="{StaticResource DoomToggleSwitchStyle}">
+                                <StackPanel>
+                                    <TextBlock Text="× 버튼으로 트레이로 최소화"
+                                               Foreground="#ECFDF5"
+                                               FontSize="12.5"
+                                               FontWeight="SemiBold" />
+                                    <TextBlock Text="끄면 × 클릭 시 앱이 즉시 완전 종료됩니다"
+                                               Foreground="#94A3B8"
+                                               FontSize="10.5" />
+                                </StackPanel>
+                            </CheckBox>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 성능 및 메모리 최적화 프로필 -->
+                    <Border Background="#0B2217"
+                            BorderBrush="#1F4D36"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="12,10"
+                            Margin="0,0,0,10">
+                        <StackPanel>
+                            <TextBlock Text="성능 &amp; 리소스 프로필"
+                                       Foreground="#A7F3D0"
+                                       FontSize="12"
+                                       FontWeight="Bold"
+                                       Margin="0,0,0,8" />
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <RadioButton x:Name="PerfEcoRadio"
+                                             Grid.Column="0"
+                                             GroupName="PerfProfileGroup"
+                                             Content="저전력"
+                                             Checked="OnAnySettingChanged"
+                                             Padding="6,6"
+                                             Margin="0,0,3,0"
+                                             Style="{StaticResource DoomSegmentRadioStyle}" />
+                                <RadioButton x:Name="PerfBalancedRadio"
+                                             Grid.Column="1"
+                                             GroupName="PerfProfileGroup"
+                                             Content="균형"
+                                             IsChecked="True"
+                                             Checked="OnAnySettingChanged"
+                                             Padding="6,6"
+                                             Margin="3,0,3,0"
+                                             Style="{StaticResource DoomSegmentRadioStyle}" />
+                                <RadioButton x:Name="PerfFastRadio"
+                                             Grid.Column="2"
+                                             GroupName="PerfProfileGroup"
+                                             Content="빠른 감지"
+                                             Checked="OnAnySettingChanged"
+                                             Padding="6,6"
+                                             Margin="3,0,0,0"
+                                             Style="{StaticResource DoomSegmentRadioStyle}" />
+                            </Grid>
+
+                            <TextBlock x:Name="PerfDescText"
+                                       Text="균형: 1.8초 주기 확인 · 1280px OCR 다운스케일 (낮은 CPU/메모리 점유)"
+                                       Foreground="#94A3B8"
+                                       FontSize="10.5"
+                                       TextWrapping="Wrap"
+                                       Margin="0,8,0,0" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 실시간 리소스 상태 & 메모리 정리 -->
+                    <Border Background="#0B2217"
+                            BorderBrush="#1F4D36"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="12,10"
+                            Margin="0,0,0,10">
+                        <StackPanel>
+                            <TextBlock Text="실시간 리소스 상태"
+                                       Foreground="#A7F3D0"
+                                       FontSize="12"
+                                       FontWeight="Bold"
+                                       Margin="0,0,0,6" />
+                            <TextBlock x:Name="MemoryUsageText"
+                                       Text="메모리 사용량: 측정 중..."
+                                       Foreground="#CBD5E1"
+                                       FontSize="11.5"
+                                       Margin="0,0,0,8" />
+                            <Button Content="메모리 정리 (GC Trim)"
+                                    Click="OnTrimMemoryClicked"
+                                    FontSize="11.5"
+                                    Style="{StaticResource DoomMetalButtonStyle}" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+
             <!-- 하단 세션 제어 & 테스트 창 -->
-            <Border Grid.Row="2"
+            <Border Grid.Row="3"
                     Background="#081A11"
                     BorderBrush="#1F4D36"
                     BorderThickness="0,1,0,0"
-                    CornerRadius="0,0,12,12"
                     Padding="14,10">
                 <StackPanel>
                     <Button x:Name="RehideAllButton"

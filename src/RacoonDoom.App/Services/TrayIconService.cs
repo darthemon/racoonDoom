@@ -1,3 +1,5 @@
+using System.IO;
+using System.Reflection;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -89,8 +91,33 @@ public sealed class TrayIconService : IDisposable
         _notifyIcon.Text = text.Length > 63 ? text[..63] : text;
     }
 
+    private const string EmbeddedIconResourceName = "RacoonDoom.App.Assets.racoondoom.ico";
+
     public static ImageSource CreateWindowIconSource()
     {
+        try
+        {
+            using Stream? stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(EmbeddedIconResourceName);
+            if (stream is not null)
+            {
+                using MemoryStream ms = new();
+                stream.CopyTo(ms);
+                ms.Position = 0;
+                BitmapDecoder decoder = BitmapDecoder.Create(ms, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                BitmapFrame? bestFrame = decoder.Frames
+                    .OrderByDescending(f => f.PixelWidth)
+                    .FirstOrDefault();
+                if (bestFrame is not null)
+                {
+                    bestFrame.Freeze();
+                    return bestFrame;
+                }
+            }
+        }
+        catch
+        {
+        }
+
         using Drawing.Bitmap bmp = CreateRacoonDoomIconBitmap();
         IntPtr hIcon = bmp.GetHicon();
         try
@@ -110,6 +137,18 @@ public sealed class TrayIconService : IDisposable
 
     private static Drawing.Icon CreateRacoonDoomTrayIcon()
     {
+        try
+        {
+            using Stream? stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(EmbeddedIconResourceName);
+            if (stream is not null)
+            {
+                return new Drawing.Icon(stream, new Drawing.Size(32, 32));
+            }
+        }
+        catch
+        {
+        }
+
         using Drawing.Bitmap bmp = CreateRacoonDoomIconBitmap();
         IntPtr hIcon = bmp.GetHicon();
         try

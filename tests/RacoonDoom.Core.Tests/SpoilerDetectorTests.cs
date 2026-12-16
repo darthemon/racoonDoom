@@ -9,6 +9,7 @@ public class SpoilerDetectorTests
 
     [Theory]
     [InlineData("어벤져스: 둠스데이 예고편 공개됨")]
+    [InlineData("듬스데이에서 닥터 둠 등장함")]
     [InlineData("둠스데이에서 닥터 둠이 진짜 강하게 나오네")]
     [InlineData("라트베리아 왕국 장면 유출")]
     [InlineData("시크릿 워즈로 바로 이어진다고 함")]

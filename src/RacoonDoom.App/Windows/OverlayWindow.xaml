@@ -9,7 +9,11 @@
         ShowInTaskbar="False"
         ShowActivated="False"
         Focusable="False"
-        ResizeMode="NoResize">
+        ResizeMode="NoResize"
+        Left="-32000"
+        Top="-32000"
+        Width="1"
+        Height="1">
     <Canvas x:Name="OverlayCanvas"
             Background="Transparent"
             IsHitTestVisible="True" />

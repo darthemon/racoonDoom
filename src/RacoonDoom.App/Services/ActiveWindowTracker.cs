@@ -54,7 +54,6 @@ public sealed class ActiveWindowTracker : IDisposable
         InstallHook(NativeMethods.EVENT_SYSTEM_FOREGROUND, NativeMethods.EVENT_SYSTEM_FOREGROUND);
         InstallHook(NativeMethods.EVENT_SYSTEM_MOVESIZEEND, NativeMethods.EVENT_SYSTEM_MOVESIZEEND);
         InstallHook(NativeMethods.EVENT_SYSTEM_SCROLLINGEND, NativeMethods.EVENT_SYSTEM_SCROLLINGEND);
-        InstallHook(NativeMethods.EVENT_OBJECT_LOCATIONCHANGE, NativeMethods.EVENT_OBJECT_VALUECHANGE);
 
         RefreshForegroundNow();
     }
@@ -136,13 +135,8 @@ public sealed class ActiveWindowTracker : IDisposable
             return;
         }
 
-        if (eventType is NativeMethods.EVENT_SYSTEM_MOVESIZEEND or NativeMethods.EVENT_OBJECT_LOCATIONCHANGE)
+        if (eventType == NativeMethods.EVENT_SYSTEM_MOVESIZEEND)
         {
-            if (idObject != 0) // OBJID_WINDOW == 0
-            {
-                return;
-            }
-
             ScreenRect newBounds = _captureService.GetWindowBounds(hwnd);
             if (!newBounds.IsEmpty && !newBounds.Equals(_currentTarget.Bounds))
             {
@@ -152,9 +146,7 @@ public sealed class ActiveWindowTracker : IDisposable
             return;
         }
 
-        if (eventType is NativeMethods.EVENT_SYSTEM_SCROLLINGEND
-            or NativeMethods.EVENT_OBJECT_NAMECHANGE
-            or NativeMethods.EVENT_OBJECT_VALUECHANGE)
+        if (eventType == NativeMethods.EVENT_SYSTEM_SCROLLINGEND)
         {
             TargetContentPossiblyChanged?.Invoke(_currentTarget);
         }

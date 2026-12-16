@@ -1,3 +1,4 @@
+using System.Text;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using RacoonDoom.Core.Detection;
@@ -22,7 +23,7 @@ public sealed record ScanStatusInfo(
 
 /// <summary>
 /// UIA(1차) + Windows 로컬 OCR(2차 폴백/보완) 하이브리드 감지 오케스트레이터.
-/// 창 이동/포커스/스크롤 변화 + 디바운스 + 빠른 프레임 해시로 CPU 사용량을 최소화합니다.
+/// 무할당 썸네일 해시와 선택적 타이머로 유휴 시 CPU/메모리 점유를 최소화합니다.
 /// </summary>
 public sealed class HybridDetectionCoordinator : IDisposable
 {
@@ -39,9 +40,11 @@ public sealed class HybridDetectionCoordinator : IDisposable
 
     private AppSettings _settings;
     private CancellationTokenSource? _scanCts;
-    private ulong _lastFrameHash;
+    private ulong _lastThumbHash;
     private ScreenRect _lastScannedBounds;
     private IntPtr _lastScannedHwnd;
+    private DateTimeOffset _lastOcrRunUtc = DateTimeOffset.MinValue;
+    private string _lastPublishedSignature = string.Empty;
     private bool _disposed;
 
     public HybridDetectionCoordinator(
@@ -59,7 +62,7 @@ public sealed class HybridDetectionCoordinator : IDisposable
 
         _debounceTimer = new DispatcherTimer(DispatcherPriority.Background)
         {
-            Interval = TimeSpan.FromMilliseconds(_settings.DebounceMilliseconds)
+            Interval = TimeSpan.FromMilliseconds(_settings.GetEffectiveDebounceMs())
         };
         _debounceTimer.Tick += async (_, _) =>
         {
@@ -69,7 +72,7 @@ public sealed class HybridDetectionCoordinator : IDisposable
 
         _dirtyCheckTimer = new DispatcherTimer(DispatcherPriority.Background)
         {
-            Interval = TimeSpan.FromMilliseconds(900)
+            Interval = TimeSpan.FromMilliseconds(_settings.GetEffectivePollIntervalMs())
         };
         _dirtyCheckTimer.Tick += async (_, _) =>
         {
@@ -89,51 +92,69 @@ public sealed class HybridDetectionCoordinator : IDisposable
 
     public void Start()
     {
-        _dirtyCheckTimer.Start();
-        ScheduleDebouncedScan(immediate: true);
+        if (_settings.ProtectionEnabled)
+        {
+            _dirtyCheckTimer.Start();
+            ScheduleDebouncedScan(immediate: true);
+        }
+        else
+        {
+            PublishClearedStatus(_tracker.CurrentTarget);
+        }
     }
 
     public void UpdateSettings(AppSettings updatedSettings)
     {
         _settings = updatedSettings.Clone();
-        _debounceTimer.Interval = TimeSpan.FromMilliseconds(_settings.DebounceMilliseconds);
+        _debounceTimer.Interval = TimeSpan.FromMilliseconds(_settings.GetEffectiveDebounceMs());
+        _dirtyCheckTimer.Interval = TimeSpan.FromMilliseconds(_settings.GetEffectivePollIntervalMs());
+        _lastPublishedSignature = string.Empty;
 
         if (!_settings.ProtectionEnabled)
         {
             CancelInFlightScan();
             _debounceTimer.Stop();
+            _dirtyCheckTimer.Stop();
             PublishClearedStatus(_tracker.CurrentTarget);
             return;
         }
 
-        _lastFrameHash = 0;
+        if (!_dirtyCheckTimer.IsEnabled)
+        {
+            _dirtyCheckTimer.Start();
+        }
+
+        _lastThumbHash = 0;
         ScheduleDebouncedScan(immediate: true);
     }
 
     public void DismissMatch(SpoilerMatch match)
     {
         _dismissals.Dismiss(match);
-        _lastFrameHash = 0;
+        _lastThumbHash = 0;
+        _lastPublishedSignature = string.Empty;
         ScheduleDebouncedScan(immediate: true);
     }
 
     public void RehideAllDismissed()
     {
         _dismissals.ClearAll();
-        _lastFrameHash = 0;
+        _lastThumbHash = 0;
+        _lastPublishedSignature = string.Empty;
         ScheduleDebouncedScan(immediate: true);
     }
 
     public void TriggerImmediateScan()
     {
-        _lastFrameHash = 0;
+        _lastThumbHash = 0;
+        _lastPublishedSignature = string.Empty;
         ScheduleDebouncedScan(immediate: true);
     }
 
     private void OnTargetWindowChanged(WindowInfo? target)
     {
         CancelInFlightScan();
-        _lastFrameHash = 0;
+        _lastThumbHash = 0;
 
         if (!_settings.ProtectionEnabled || target is null || !IsWindowTargeted(target))
         {
@@ -151,6 +172,7 @@ public sealed class HybridDetectionCoordinator : IDisposable
             return;
         }
 
+        _lastThumbHash = 0;
         ScheduleDebouncedScan(immediate: false);
     }
 
@@ -161,6 +183,7 @@ public sealed class HybridDetectionCoordinator : IDisposable
             return;
         }
 
+        _lastThumbHash = 0;
         ScheduleDebouncedScan(immediate: false);
     }
 
@@ -172,14 +195,7 @@ public sealed class HybridDetectionCoordinator : IDisposable
         }
 
         _debounceTimer.Stop();
-        if (immediate)
-        {
-            _debounceTimer.Interval = TimeSpan.FromMilliseconds(40);
-        }
-        else
-        {
-            _debounceTimer.Interval = TimeSpan.FromMilliseconds(_settings.DebounceMilliseconds);
-        }
+        _debounceTimer.Interval = TimeSpan.FromMilliseconds(immediate ? 40 : _settings.GetEffectiveDebounceMs());
         _debounceTimer.Start();
     }
 
@@ -211,28 +227,21 @@ public sealed class HybridDetectionCoordinator : IDisposable
 
             AppSettings snapshot = _settings.Clone();
             bool isOcrPrimary = AppSettings.IsOcrPrimaryProcess(target.ProcessName);
-            bool needCaptureForDirtyCheck = !forceScan || snapshot.MaskStyle == MaskStyle.FrostedBlur || (snapshot.EnableOcrFallback && isOcrPrimary);
-
             ScreenRect capturedBounds = target.Bounds;
-            ulong currentHash = 0;
+            ulong currentThumbHash = 0;
 
-            if (needCaptureForDirtyCheck)
+            // 1. 주기 폴링(forceScan == false) 시 0할당 64x48 썸네일 해시로 화면 변화가 없으면 UIA/OCR 전체 건너뜀
+            currentThumbHash = _captureService.ComputeScreenThumbnailHash(target.Bounds);
+            if (!forceScan
+                && currentThumbHash != 0
+                && target.Hwnd == _lastScannedHwnd
+                && target.Bounds.Equals(_lastScannedBounds)
+                && currentThumbHash == _lastThumbHash)
             {
-                capturedBitmap = await Task.Run(() => _captureService.CaptureWindow(target.Hwnd, out capturedBounds), ct);
-                if (capturedBitmap is not null)
-                {
-                    currentHash = _captureService.ComputeFastFrameHash(capturedBitmap);
-                    if (!forceScan
-                        && target.Hwnd == _lastScannedHwnd
-                        && capturedBounds.Equals(_lastScannedBounds)
-                        && currentHash == _lastFrameHash
-                        && currentHash != 0)
-                    {
-                        return;
-                    }
-                }
+                return;
             }
 
+            // 2. UIA 1차 스캔 (일반 앱은 주기 폴링 시 캡처 없이 UIA만 수행)
             IReadOnlyList<TextFragment> uiaFragments = await _uiaScanner.ScanAsync(
                 target.Hwnd,
                 target.Bounds,
@@ -242,12 +251,13 @@ public sealed class HybridDetectionCoordinator : IDisposable
             List<TextFragment> allFragments = [.. uiaFragments];
             string engineLabel = "UIA";
 
+            bool ocrCooldownElapsed = (DateTimeOffset.UtcNow - _lastOcrRunUtc).TotalMilliseconds >= snapshot.GetEffectivePollIntervalMs();
             bool shouldRunOcr = snapshot.EnableOcrFallback
                                 && _ocrScanner.IsAvailable
                                 && !target.IsSelfTestWindow
-                                && (isOcrPrimary || uiaFragments.Count < 4);
+                                && ocrCooldownElapsed
+                                && (isOcrPrimary || (uiaFragments.Count == 0 && forceScan));
 
-            // 테스트 창이라도 OCR 보완이 켜져 있고 UIA가 비어 있으면 OCR 수행
             if (target.IsSelfTestWindow && snapshot.EnableOcrFallback && _ocrScanner.IsAvailable && uiaFragments.Count == 0)
             {
                 shouldRunOcr = true;
@@ -255,18 +265,15 @@ public sealed class HybridDetectionCoordinator : IDisposable
 
             if (shouldRunOcr)
             {
-                capturedBitmap ??= await Task.Run(() => _captureService.CaptureWindow(target.Hwnd, out capturedBounds), ct);
+                _lastOcrRunUtc = DateTimeOffset.UtcNow;
+                capturedBitmap = await Task.Run(() => _captureService.CaptureWindow(target.Hwnd, out capturedBounds), ct);
                 if (capturedBitmap is not null)
                 {
-                    if (currentHash == 0)
-                    {
-                        currentHash = _captureService.ComputeFastFrameHash(capturedBitmap);
-                    }
-
                     IReadOnlyList<TextFragment> ocrFragments = await _ocrScanner.ScanAsync(
                         capturedBitmap,
                         capturedBounds.IsEmpty ? target.Bounds : capturedBounds,
                         target.ProcessName,
+                        snapshot.GetEffectiveOcrMaxDimension(),
                         ct);
 
                     allFragments.AddRange(ocrFragments);
@@ -310,6 +317,7 @@ public sealed class HybridDetectionCoordinator : IDisposable
 
             IReadOnlyList<SpoilerMatch> mergedMatches = RegionMerger.Merge(rawMatches);
 
+            // 반투명 블러 모드는 실제 스포일러가 1건 이상 감지됐을 때만 배경 캡처
             if (snapshot.MaskStyle == MaskStyle.FrostedBlur && mergedMatches.Count > 0 && capturedBitmap is null)
             {
                 capturedBitmap = await Task.Run(() => _captureService.CaptureWindow(target.Hwnd, out capturedBounds), ct);
@@ -331,9 +339,9 @@ public sealed class HybridDetectionCoordinator : IDisposable
 
             _lastScannedHwnd = target.Hwnd;
             _lastScannedBounds = target.Bounds;
-            if (currentHash != 0)
+            if (currentThumbHash != 0)
             {
-                _lastFrameHash = currentHash;
+                _lastThumbHash = currentThumbHash;
             }
 
             ScanStatusInfo status = new(
@@ -345,6 +353,13 @@ public sealed class HybridDetectionCoordinator : IDisposable
                 engineLabel,
                 _ocrScanner.AvailableLanguagesSummary);
 
+            string signature = BuildStateSignature(cards, status);
+            if (!forceScan && string.Equals(signature, _lastPublishedSignature, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _lastPublishedSignature = signature;
             MatchesUpdated?.Invoke(cards, status);
         }
         catch (OperationCanceledException)
@@ -375,7 +390,37 @@ public sealed class HybridDetectionCoordinator : IDisposable
             _settings.ProtectionEnabled ? "대기" : "일시 정지",
             _ocrScanner.AvailableLanguagesSummary);
 
+        string signature = BuildStateSignature([], status);
+        if (string.Equals(signature, _lastPublishedSignature, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _lastPublishedSignature = signature;
         MatchesUpdated?.Invoke([], status);
+    }
+
+    private static string BuildStateSignature(IReadOnlyList<OverlayCardModel> cards, ScanStatusInfo status)
+    {
+        StringBuilder sb = new();
+        sb.Append(status.ProtectionEnabled).Append('|')
+          .Append(status.TargetProcessName).Append('|')
+          .Append(status.TargetTitle).Append('|')
+          .Append(status.ActiveSpoilerCount).Append('|')
+          .Append(status.DismissedCount).Append('|')
+          .Append(status.EngineUsed);
+
+        foreach (OverlayCardModel c in cards)
+        {
+            sb.Append(';').Append(c.MaskStyle).Append(':')
+              .Append(c.Match.MatchKey).Append(':')
+              .Append(Math.Round(c.Match.Bounds.Left)).Append(',')
+              .Append(Math.Round(c.Match.Bounds.Top)).Append(',')
+              .Append(Math.Round(c.Match.Bounds.Width)).Append(',')
+              .Append(Math.Round(c.Match.Bounds.Height));
+        }
+
+        return sb.ToString();
     }
 
     private void CancelInFlightScan()

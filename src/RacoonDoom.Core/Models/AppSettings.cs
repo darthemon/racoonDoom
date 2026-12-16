@@ -49,7 +49,13 @@ public sealed class AppSettings
     public bool ProtectAllActiveWindows { get; set; } = false;
     public bool EnableOcrFallback { get; set; } = true;
 
-    private int _debounceMilliseconds = 300;
+    public bool AutoStartWithWindows { get; set; } = false;
+    public bool SidebarTopmost { get; set; } = false;
+    public bool StartMinimized { get; set; } = false;
+    public bool CloseToTray { get; set; } = false;
+    public PerformanceProfile PerformanceProfile { get; set; } = PerformanceProfile.Balanced;
+
+    private int _debounceMilliseconds = 350;
     public int DebounceMilliseconds
     {
         get => _debounceMilliseconds;
@@ -57,6 +63,27 @@ public sealed class AppSettings
     }
 
     public List<string> CustomKeywords { get; set; } = [];
+
+    public int GetEffectiveDebounceMs() => PerformanceProfile switch
+    {
+        PerformanceProfile.Eco => 500,
+        PerformanceProfile.Fast => 250,
+        _ => 350
+    };
+
+    public int GetEffectivePollIntervalMs() => PerformanceProfile switch
+    {
+        PerformanceProfile.Eco => 3200,
+        PerformanceProfile.Fast => 1000,
+        _ => 1800
+    };
+
+    public int GetEffectiveOcrMaxDimension() => PerformanceProfile switch
+    {
+        PerformanceProfile.Eco => 1024,
+        PerformanceProfile.Fast => 1600,
+        _ => 1280
+    };
 
     /// <summary>
     /// 해당 프로세스 이름이 현재 보호 대상인지 판별합니다.
@@ -119,6 +146,11 @@ public sealed class AppSettings
             ProtectBrowsers = ProtectBrowsers,
             ProtectAllActiveWindows = ProtectAllActiveWindows,
             EnableOcrFallback = EnableOcrFallback,
+            AutoStartWithWindows = AutoStartWithWindows,
+            SidebarTopmost = SidebarTopmost,
+            StartMinimized = StartMinimized,
+            CloseToTray = CloseToTray,
+            PerformanceProfile = PerformanceProfile,
             DebounceMilliseconds = DebounceMilliseconds,
             CustomKeywords = [.. CustomKeywords]
         };

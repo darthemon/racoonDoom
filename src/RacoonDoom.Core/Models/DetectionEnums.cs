@@ -26,3 +26,13 @@ public enum DetectionSource
     Uia = 0,
     Ocr = 1
 }
+
+/// <summary>
+/// CPU 및 메모리 사용량과 감지 반응 속도의 균형 프로필.
+/// </summary>
+public enum PerformanceProfile
+{
+    Eco = 0,
+    Balanced = 1,
+    Fast = 2
+}
