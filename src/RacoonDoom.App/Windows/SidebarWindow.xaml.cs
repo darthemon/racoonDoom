@@ -35,6 +35,7 @@ public partial class SidebarWindow : Window
     {
         InitializeComponent();
         _isInitialized = true;
+        Icon = TrayIconService.CreateWindowIconSource();
 
         _onSettingsChanged = onSettingsChanged;
         _onRehideAllRequested = onRehideAllRequested;
@@ -48,6 +49,11 @@ public partial class SidebarWindow : Window
 
     public void ShowAndDock()
     {
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = WindowState.Normal;
+        }
+
         DockToWorkArea();
         Show();
         Activate();
@@ -106,7 +112,7 @@ public partial class SidebarWindow : Window
         if (!_allowClose)
         {
             e.Cancel = true;
-            Hide();
+            _onExitRequested();
             return;
         }
 
@@ -277,7 +283,8 @@ public partial class SidebarWindow : Window
         DockToWorkArea();
     }
 
-    private void OnHideToTrayClicked(object sender, RoutedEventArgs e) => Hide();
+    private void OnMinimizeClicked(object sender, RoutedEventArgs e)
+        => WindowState = WindowState.Minimized;
     private void OnRehideAllClicked(object sender, RoutedEventArgs e) => _onRehideAllRequested();
     private void OnOpenPreviewTestClicked(object sender, RoutedEventArgs e) => _onOpenPreviewTestRequested();
     private void OnExitClicked(object sender, RoutedEventArgs e) => _onExitRequested();

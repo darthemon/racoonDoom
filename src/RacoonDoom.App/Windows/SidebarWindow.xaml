@@ -8,8 +8,8 @@
         AllowsTransparency="True"
         Background="Transparent"
         Topmost="True"
-        ShowInTaskbar="False"
-        ResizeMode="NoResize">
+        ShowInTaskbar="True"
+        ResizeMode="CanMinimize">
 
     <Border Margin="6"
             CornerRadius="14"
@@ -97,11 +97,21 @@
                                 FontSize="11"
                                 Margin="0,0,4,0"
                                 Style="{StaticResource DoomMetalButtonStyle}" />
+                        <Button Content="─"
+                                ToolTip="최소화 (작업 표시줄로 내리기 / Ctrl+Shift+D)"
+                                Click="OnMinimizeClicked"
+                                Padding="7,2"
+                                FontSize="11"
+                                Margin="0,0,4,0"
+                                Style="{StaticResource DoomMetalButtonStyle}" />
                         <Button Content="×"
-                                ToolTip="트레이로 숨기기 (Ctrl+Shift+D)"
-                                Click="OnHideToTrayClicked"
+                                ToolTip="RacoonDoom 완전 종료"
+                                Click="OnExitClicked"
                                 Padding="8,2"
                                 FontSize="13"
+                                Background="#451A1E"
+                                BorderBrush="#991B1B"
+                                Foreground="#FECACA"
                                 Style="{StaticResource DoomMetalButtonStyle}" />
                     </StackPanel>
                 </Grid>

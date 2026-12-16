@@ -1,3 +1,7 @@
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using RacoonDoom.App.Native;
 using RacoonDoom.Core.Models;
 using Drawing = System.Drawing;
@@ -23,7 +27,7 @@ public sealed class TrayIconService : IDisposable
         _trayIcon = CreateRacoonDoomTrayIcon();
 
         Forms.ContextMenuStrip menu = new();
-        Forms.ToolStripMenuItem toggleSidebarItem = new("너굴둠 사이드바 열기/닫기 (Ctrl+Shift+D)");
+        Forms.ToolStripMenuItem toggleSidebarItem = new("너굴둠 창 열기/최소화 (Ctrl+Shift+D)");
         toggleSidebarItem.Click += (_, _) => ToggleSidebarRequested?.Invoke();
 
         _protectionMenuItem = new Forms.ToolStripMenuItem("전체 보호 활성화") { Checked = true };
@@ -85,9 +89,43 @@ public sealed class TrayIconService : IDisposable
         _notifyIcon.Text = text.Length > 63 ? text[..63] : text;
     }
 
+    public static ImageSource CreateWindowIconSource()
+    {
+        using Drawing.Bitmap bmp = CreateRacoonDoomIconBitmap();
+        IntPtr hIcon = bmp.GetHicon();
+        try
+        {
+            BitmapSource source = Imaging.CreateBitmapSourceFromHIcon(
+                hIcon,
+                Int32Rect.Empty,
+                BitmapSizeOptions.FromEmptyOptions());
+            source.Freeze();
+            return source;
+        }
+        finally
+        {
+            NativeMethods.DestroyIcon(hIcon);
+        }
+    }
+
     private static Drawing.Icon CreateRacoonDoomTrayIcon()
     {
-        using Drawing.Bitmap bmp = new(32, 32);
+        using Drawing.Bitmap bmp = CreateRacoonDoomIconBitmap();
+        IntPtr hIcon = bmp.GetHicon();
+        try
+        {
+            using Drawing.Icon temp = Drawing.Icon.FromHandle(hIcon);
+            return (Drawing.Icon)temp.Clone();
+        }
+        finally
+        {
+            NativeMethods.DestroyIcon(hIcon);
+        }
+    }
+
+    private static Drawing.Bitmap CreateRacoonDoomIconBitmap()
+    {
+        Drawing.Bitmap bmp = new(32, 32);
         using Drawing.Graphics g = Drawing.Graphics.FromImage(bmp);
         g.SmoothingMode = Drawing2D.SmoothingMode.AntiAlias;
         g.Clear(Drawing.Color.Transparent);
@@ -121,16 +159,7 @@ public sealed class TrayIconService : IDisposable
         g.DrawLine(grillPen, 16, 22, 16, 25);
         g.DrawLine(grillPen, 20, 22, 20, 25);
 
-        IntPtr hIcon = bmp.GetHicon();
-        try
-        {
-            using Drawing.Icon temp = Drawing.Icon.FromHandle(hIcon);
-            return (Drawing.Icon)temp.Clone();
-        }
-        finally
-        {
-            NativeMethods.DestroyIcon(hIcon);
-        }
+        return bmp;
     }
 
     public void Dispose()

@@ -22,6 +22,7 @@ public partial class App : System.Windows.Application
     private TrayIconService? _trayService;
     private GlobalHotkeyService? _hotkeyService;
     private PreviewTestWindow? _previewWindow;
+    private bool _isShuttingDown;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -122,9 +123,9 @@ public partial class App : System.Windows.Application
             return;
         }
 
-        if (_sidebarWindow.IsVisible)
+        if (_sidebarWindow.IsVisible && _sidebarWindow.WindowState != WindowState.Minimized)
         {
-            _sidebarWindow.Hide();
+            _sidebarWindow.WindowState = WindowState.Minimized;
         }
         else
         {
@@ -145,7 +146,10 @@ public partial class App : System.Windows.Application
             return;
         }
 
-        _previewWindow = new PreviewTestWindow(_windowTracker, () => _coordinator.TriggerImmediateScan());
+        _previewWindow = new PreviewTestWindow(_windowTracker, () => _coordinator.TriggerImmediateScan())
+        {
+            Icon = TrayIconService.CreateWindowIconSource()
+        };
         _previewWindow.Closed += (_, _) => _previewWindow = null;
         _previewWindow.Show();
         _previewWindow.Activate();
@@ -153,6 +157,12 @@ public partial class App : System.Windows.Application
 
     private void ShutdownApplication()
     {
+        if (_isShuttingDown)
+        {
+            return;
+        }
+
+        _isShuttingDown = true;
         _previewWindow?.Close();
         _hotkeyService?.Dispose();
         _trayService?.Dispose();
